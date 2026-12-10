@@ -2,6 +2,7 @@ package parameters
 
 import (
 	"encoding/json"
+	"html"
 	"mime"
 	"net/url"
 	"regexp"
@@ -178,9 +179,28 @@ var (
 	reNestedUnquoted = regexp.MustCompile(`\s([A-Za-z_][A-Za-z0-9_\-]*)\s*:`)
 )
 
+// reBrowserViewer matches the page Chrome renders around a JSON or plain-text
+// response in headless mode.
+var reBrowserViewer = regexp.MustCompile(`(?s)^\s*<html><head><meta name="color-scheme" content="light dark">(?:<meta charset="utf-8">)?</head><body><pre[^>]*>(.*?)</pre>`)
+
+// unwrapBrowserViewer returns the original response when body is Chrome's
+// JSON/text viewer page, so its markup isn't reported as parameters.
+func unwrapBrowserViewer(body, contentType string) (string, string) {
+	m := reBrowserViewer.FindStringSubmatch(body)
+	if m == nil {
+		return body, contentType
+	}
+	raw := html.UnescapeString(m[1])
+	if json.Valid([]byte(raw)) {
+		return raw, "application/json"
+	}
+	return raw, "text/plain"
+}
+
 // Find extracts candidate parameter names from a URL and its response body.
 // contentType is the response Content-Type (any case, parameters allowed).
 func Find(link string, body string, contentType string) []string {
+	body, contentType = unwrapBrowserViewer(body, contentType)
 	all := QueryStringKey(link)
 
 	for _, e := range commonExtractors {

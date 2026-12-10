@@ -7,6 +7,7 @@ import (
 
 	"github.com/admiralhr99/paramFuzzer/funcs/opt"
 	"github.com/admiralhr99/paramFuzzer/funcs/parameters"
+	"github.com/admiralhr99/paramFuzzer/funcs/utils"
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/katana/pkg/engine"
 	"github.com/projectdiscovery/katana/pkg/engine/hybrid"
@@ -58,10 +59,12 @@ func resultParams(r output.Result) []string {
 	return parameters.CleanParameterList(params)
 }
 
-func SimpleCrawl(link string, myOptions *opt.Options) []string {
+// SimpleCrawl crawls link and returns the parameters of every page, each
+// with the page it came from.
+func SimpleCrawl(link string, myOptions *opt.Options) []utils.Found {
 	var (
 		mu        sync.Mutex
-		allParams []string
+		allParams []utils.Found
 	)
 	options := &types.Options{
 		MaxDepth:               myOptions.MaxDepth,
@@ -103,7 +106,7 @@ func SimpleCrawl(link string, myOptions *opt.Options) []string {
 			if !result.HasResponse() || result.Request == nil {
 				return
 			}
-			found := resultParams(result)
+			found := utils.FoundAt(resultParams(result), result.Request.URL)
 			mu.Lock()
 			allParams = append(allParams, found...)
 			mu.Unlock()

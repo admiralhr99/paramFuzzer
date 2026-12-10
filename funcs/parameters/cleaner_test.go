@@ -19,6 +19,14 @@ func TestIsSusParameter(t *testing.T) {
 		{"imgsrc", true, "JS_SCRIPT_INJ"},
 		{"callbackFn", true, "JS_URL"},
 		{"onclick", true, "JS_EVENT"},
+		// generic sink words only count as the whole name
+		{"id", true, "JS_ATTRIBUTE"},
+		{"productId", false, ""},
+		{"aboutContent", false, ""},
+		{"close-button", false, ""},
+		{"username", false, ""},
+		{"file_path", true, "JS_URL"},
+		{"template_name", true, "JS_TEMPLATE"},
 		// substring matching used to flag all of these
 		{"width", false, ""},
 		{"hidden", false, ""},

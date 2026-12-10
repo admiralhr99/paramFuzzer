@@ -19,7 +19,7 @@ import (
 var myOptions = &opt.Options{}
 
 const (
-	VERSION = "2.3.0"
+	VERSION = "2.3.1"
 )
 
 func ReadFlags() *goflags.FlagSet {

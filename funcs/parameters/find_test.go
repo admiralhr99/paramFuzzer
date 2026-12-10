@@ -117,3 +117,18 @@ func TestFindJSONSkipsMarkupRules(t *testing.T) {
 		t.Errorf("JSON key missing: %v", got)
 	}
 }
+
+func TestFindUnwrapsBrowserViewer(t *testing.T) {
+	for _, body := range []string{
+		`<html><head><meta name="color-scheme" content="light dark"><meta charset="utf-8"></head><body><pre>{"orderId":1,"note":"&lt;b&gt;x&lt;/b&gt;"}</pre><div class="json-formatter-container"></div></body></html>`,
+		`<html><head><meta name="color-scheme" content="light dark"></head><body><pre style="word-wrap: break-word; white-space: pre-wrap;">{"orderId":1,"note":"&lt;b&gt;x&lt;/b&gt;"}</pre></body></html>`,
+	} {
+		got := set(Find("https://x.test/api", body, "text/html"))
+		if got["color-scheme"] || got["json-formatter-container"] {
+			t.Errorf("viewer markup reported: %v", got)
+		}
+		if !got["orderId"] || !got["note"] {
+			t.Errorf("JSON keys missing: %v", got)
+		}
+	}
+}

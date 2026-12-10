@@ -15,12 +15,13 @@ import (
 
 var contentTypeRe = regexp.MustCompile(`(?i)content-type\s*:\s*([\w\-/+.]+)`)
 
-// Do extracts parameters from one input and returns them with the origin
-// (the URL, or for offline files the URL on the first line or the file name).
-func Do(inp utils.Input, myOptions *opt.Options) ([]string, string) {
+// Do extracts parameters from one input, each with its origin: the page it
+// was found on (crawled pages included), or for offline files the URL on the
+// first line or the file name.
+func Do(inp utils.Input, myOptions *opt.Options) []utils.Found {
 	if inp.URL != "" {
 		if myOptions.CrawlMode {
-			return active.SimpleCrawl(inp.URL, myOptions), inp.URL
+			return active.SimpleCrawl(inp.URL, myOptions)
 		}
 		var body, contentType string
 		if myOptions.Headless {
@@ -35,7 +36,7 @@ func Do(inp utils.Input, myOptions *opt.Options) ([]string, string) {
 		if myOptions.Delay > 0 {
 			time.Sleep(time.Duration(myOptions.Delay) * time.Second)
 		}
-		return parameters.Find(inp.URL, body, contentType), inp.URL
+		return utils.FoundAt(parameters.Find(inp.URL, body, contentType), inp.URL)
 	}
 
 	// Offline file: if its first line is a URL (e.g. a saved request/response
@@ -49,24 +50,23 @@ func Do(inp utils.Input, myOptions *opt.Options) ([]string, string) {
 	if m := contentTypeRe.FindStringSubmatch(inp.Body); m != nil {
 		contentType = strings.ToLower(m[1])
 	}
-	return parameters.Find(link, inp.Body, contentType), link
+	return utils.FoundAt(parameters.Find(link, inp.Body, contentType), link)
 }
 
 func Start(channel <-chan utils.Input, myOptions *opt.Options, collector *Collector, wg *sync.WaitGroup) {
 	defer wg.Done()
 
 	for inp := range channel {
-		found, origin := Do(inp, myOptions)
-		for _, p := range utils.Unique(found) {
-			if len(p) > myOptions.MaxLength || len(p) < myOptions.MinLength {
+		for _, f := range Do(inp, myOptions) {
+			if len(f.Name) > myOptions.MaxLength || len(f.Name) < myOptions.MinLength {
 				continue
 			}
-			param := utils.Parameter{Name: p}
+			param := utils.Parameter{Name: f.Name}
 			if myOptions.IncludeOrigin {
-				param.Origin = origin
+				param.Origin = f.Origin
 			}
 			if myOptions.ReportSusParams {
-				param.IsSus, param.SusType = parameters.IsSusParameter(p)
+				param.IsSus, param.SusType = parameters.IsSusParameter(f.Name)
 			}
 			collector.Add(param)
 		}

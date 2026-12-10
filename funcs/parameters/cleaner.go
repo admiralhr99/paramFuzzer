@@ -275,13 +275,31 @@ func init() {
 	}
 }
 
-// sinksByLength holds every sink name, longest first, for deterministic
-// prefix/suffix matching.
+// genericSinks are sink names that are ordinary words in parameter names
+// (productId, aboutContent, close-button...). They only count when they are
+// the whole name, never as one word of it.
+var genericSinks = map[string]bool{
+	"id": true, "name": true, "title": true, "class": true, "style": true, "alt": true,
+	"content": true, "value": true, "data": true, "close": true, "open": true, "run": true,
+	"load": true, "link": true, "assign": true, "replace": true, "reload": true,
+	"write": true, "writeln": true, "document": true, "parse": true, "response": true,
+	"payload": true, "config": true, "options": true, "params": true, "compile": true,
+	"execute": true, "function": true, "module": true, "plugin": true, "component": true,
+	"require": true, "import": true, "render": true, "react": true, "vue": true,
+	"angular": true, "jsx": true, "placeholder": true, "pattern": true, "action": true,
+	"api": true, "route": true, "stringify": true, "json": true, "navigate": true,
+	"background": true, "pug": true, "ejs": true,
+}
+
+// sinksByLength holds the specific sink names, longest first, for
+// deterministic prefix/suffix matching.
 var sinksByLength []string
 
 func init() {
 	for sink := range jsDangerousSinkMap {
-		sinksByLength = append(sinksByLength, sink)
+		if !genericSinks[sink] {
+			sinksByLength = append(sinksByLength, sink)
+		}
 	}
 	sort.Slice(sinksByLength, func(i, j int) bool {
 		if len(sinksByLength[i]) != len(sinksByLength[j]) {
@@ -294,7 +312,8 @@ func init() {
 // IsSusParameter determines if a parameter name refers to a JavaScript
 // dangerous sink. It matches the whole name, its words (redirect_url,
 // redirectUrl, callback-uri) and, for concatenated names, sinks at the start
-// (4+ chars, e.g. callbackfn) or end (3+ chars, e.g. returnurl). Plain
+// (4+ chars, e.g. callbackfn) or end (3+ chars, e.g. returnurl). Generic
+// sink words (id, name, content...) only match the whole name. Plain
 // substring matching is avoided: it flagged names like "width" (id) or
 // "on" (inside "onclick").
 func IsSusParameter(param string) (bool, string) {
@@ -303,7 +322,7 @@ func IsSusParameter(param string) (bool, string) {
 		return true, vulnType
 	}
 	for _, word := range splitWords(param) {
-		if vulnType, ok := jsDangerousSinkMap[word]; ok {
+		if vulnType, ok := jsDangerousSinkMap[word]; ok && !genericSinks[word] {
 			return true, vulnType
 		}
 	}

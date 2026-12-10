@@ -74,11 +74,15 @@ func TestCollectorOriginAndConsole(t *testing.T) {
 
 func TestDoOfflineOrigin(t *testing.T) {
 	options := &opt.Options{}
-	params, origin := Do(utils.Input{Name: "resp1.txt", Body: "https://t.test/page?token=1\nContent-Type: text/html\n\n<input name=\"email\">"}, options)
-	if origin != "https://t.test/page?token=1" {
-		t.Fatalf("origin = %q", origin)
+	found := Do(utils.Input{Name: "resp1.txt", Body: "https://t.test/page?token=1\nContent-Type: text/html\n\n<input name=\"email\">"}, options)
+	var names []string
+	for _, f := range found {
+		if f.Origin != "https://t.test/page?token=1" {
+			t.Fatalf("origin = %q", f.Origin)
+		}
+		names = append(names, f.Name)
 	}
-	got := strings.Join(params, ",")
+	got := strings.Join(names, ",")
 	if !strings.Contains(got, "token") || !strings.Contains(got, "email") {
 		t.Fatalf("params = %s", got)
 	}

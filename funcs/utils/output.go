@@ -19,6 +19,21 @@ type Parameter struct {
 	SusType string `json:"suspicious_type,omitempty"`
 }
 
+// Found is a parameter name and the URL (or file) it was found on.
+type Found struct {
+	Name   string
+	Origin string
+}
+
+// FoundAt pairs every name with the same origin.
+func FoundAt(names []string, origin string) []Found {
+	out := make([]Found, 0, len(names))
+	for _, n := range names {
+		out = append(out, Found{Name: n, Origin: origin})
+	}
+	return out
+}
+
 // ExportParameters exports parameters to a file in the specified format
 func ExportParameters(filename string, params []Parameter, format string) error {
 	if filename == "" {
