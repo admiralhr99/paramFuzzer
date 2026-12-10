@@ -1,11 +1,9 @@
-// opt/options.go - Enhanced options
-
 package opt
 
 import (
-	"github.com/projectdiscovery/goflags"
-	_ "strings"
 	"time"
+
+	"github.com/projectdiscovery/goflags"
 )
 
 type Options struct {
@@ -25,10 +23,12 @@ type Options struct {
 	RequestHttpMethod  string
 	RequestBody        string
 	InputHttpRequest   string
+	RequestScheme      string // scheme for -r when the request line has no absolute URL
+	RawRequestURL      string // target URL parsed from the -r file
 	ProxyUrl           string
 	SilentMode         bool
-	ReportSusParams    bool   // Added option to report suspicious parameters
-	OutputSortOrder    string // Added option for custom sort order
-	ExportFormat       string // Added option for export format (txt, csv, json)
-	IncludeOrigin      bool   // Added option to include parameter origin in output
+	ReportSusParams    bool   // report suspicious parameters
+	OutputSortOrder    string // alpha, length, sus or none
+	ExportFormat       string // txt, csv or json
+	IncludeOrigin      bool   // include parameter origin in output
 }

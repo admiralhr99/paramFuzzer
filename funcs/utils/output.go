@@ -1,11 +1,13 @@
 package utils
 
 import (
+	"bufio"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -35,92 +37,95 @@ func ExportParameters(filename string, params []Parameter, format string) error 
 	}
 }
 
+// createBuffered creates filename and returns a buffered writer plus a
+// function that flushes and closes it, reporting the first error.
+func createBuffered(filename string) (*bufio.Writer, func() error, error) {
+	file, err := os.Create(filename)
+	if err != nil {
+		return nil, nil, err
+	}
+	w := bufio.NewWriter(file)
+	done := func() error {
+		ferr := w.Flush()
+		cerr := file.Close()
+		if ferr != nil {
+			return ferr
+		}
+		return cerr
+	}
+	return w, done, nil
+}
+
 // exportAsTxt exports parameters as plain text
 func exportAsTxt(filename string, params []Parameter) error {
-	file, err := os.Create(filename)
+	w, done, err := createBuffered(filename)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-
 	for _, param := range params {
 		line := param.Name
-
 		if param.Origin != "" {
 			line += fmt.Sprintf(" [origin: %s]", param.Origin)
 		}
-
 		if param.IsSus {
 			line += fmt.Sprintf(" [suspicious: %s]", param.SusType)
 		}
-
-		if _, err := fmt.Fprintln(file, line); err != nil {
-			return err
-		}
+		w.WriteString(line)
+		w.WriteByte('\n')
 	}
-
-	return nil
+	return done()
 }
 
 // exportAsCsv exports parameters as CSV
 func exportAsCsv(filename string, params []Parameter) error {
-	file, err := os.Create(filename)
+	w, done, err := createBuffered(filename)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-
-	writer := csv.NewWriter(file)
-	defer writer.Flush()
-
-	// Write header
-	header := []string{"Parameter", "Origin", "Is_Suspicious", "Suspicious_Type"}
-	if err := writer.Write(header); err != nil {
+	cw := csv.NewWriter(w)
+	cw.Write([]string{"Parameter", "Origin", "Is_Suspicious", "Suspicious_Type"})
+	for _, param := range params {
+		cw.Write([]string{param.Name, param.Origin, strconv.FormatBool(param.IsSus), param.SusType})
+	}
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		done()
 		return err
 	}
-
-	// Write records
-	for _, param := range params {
-		isSus := "false"
-		if param.IsSus {
-			isSus = "true"
-		}
-
-		record := []string{param.Name, param.Origin, isSus, param.SusType}
-		if err := writer.Write(record); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return done()
 }
 
 // exportAsJson exports parameters as JSON
 func exportAsJson(filename string, params []Parameter) error {
-	file, err := os.Create(filename)
+	w, done, err := createBuffered(filename)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-
-	encoder := json.NewEncoder(file)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(params)
+	if params == nil {
+		params = []Parameter{}
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(params); err != nil {
+		done()
+		return err
+	}
+	return done()
 }
 
 // SortParameters sorts parameters according to the specified order
 func SortParameters(params []Parameter, order string) []Parameter {
 	switch strings.ToLower(order) {
 	case "alpha":
-		sort.Slice(params, func(i, j int) bool {
+		sort.SliceStable(params, func(i, j int) bool {
 			return params[i].Name < params[j].Name
 		})
 	case "length":
-		sort.Slice(params, func(i, j int) bool {
+		sort.SliceStable(params, func(i, j int) bool {
 			return len(params[i].Name) < len(params[j].Name)
 		})
 	case "sus":
-		sort.Slice(params, func(i, j int) bool {
+		sort.SliceStable(params, func(i, j int) bool {
 			if params[i].IsSus && !params[j].IsSus {
 				return true
 			}

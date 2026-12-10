@@ -1,8 +1,7 @@
-// funcs/parameters/cleaner.go - Complete replacement with strict ASCII rules
-
 package parameters
 
 import (
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -57,7 +56,7 @@ func processSingleParam(param string) string {
 		return ""
 	}
 
-	// Rule 3: Remove lines that end without ASCII chars (like !, @, /, _, -, etc)
+	// Rule 3: Remove lines that end without ASCII letters/digits/underscore (like !, @, /, -)
 	lastChar := rune(param[len(param)-1])
 	if !isValidEndChar(lastChar) {
 		return ""
@@ -74,15 +73,7 @@ func processSingleParam(param string) string {
 		return ""
 	}
 
-	// Additional filtering: Remove very short or meaningless parameters
-	if len(param) < 2 {
-		return ""
-	}
-
-	// Remove parameters that are too long (likely not real parameters)
-	if len(param) > 50 {
-		return ""
-	}
+	// Length limits are applied by the caller (-min-length / -max-length).
 
 	// Remove parameters that are purely numbers (already caught by rule 2, but double check)
 	if isAllNumbers(param) {
@@ -103,14 +94,15 @@ func isValidStartChar(char rune) bool {
 	return (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || char == '_'
 }
 
-// isValidEndChar checks if a character is valid for ending a parameter
+// isValidEndChar checks if a character is valid for ending a parameter.
+// A trailing '-' is rejected: it comes from decrements (i--) and prefixes
+// (data-, ms-), never from real names. A trailing '_' is kept for names
+// like __proto__.
 func isValidEndChar(char rune) bool {
-	// Must be ASCII letter (a-z, A-Z), number (0-9), underscore (_), or hyphen (-)
 	return (char >= 'a' && char <= 'z') ||
 		(char >= 'A' && char <= 'Z') ||
 		(char >= '0' && char <= '9') ||
-		char == '_' ||
-		char == '-'
+		char == '_'
 }
 
 // isValidParameterContent checks if the entire parameter contains only valid characters
@@ -138,79 +130,72 @@ func isAllNumbers(param string) bool {
 	return true
 }
 
+// commonWords are frequent words that are almost never real parameter names.
+var commonWords = map[string]bool{
+	// Basic words
+	"a": true, "an": true, "the": true, "and": true, "or": true, "but": true,
+	"in": true, "on": true, "at": true, "to": true, "for": true, "of": true,
+	"with": true, "by": true, "from": true, "up": true, "about": true,
+	"into": true, "through": true, "during": true, "before": true, "after": true,
+
+	// HTML elements
+	"div": true, "span": true, "p": true, "h1": true, "h2": true, "h3": true,
+	"h4": true, "h5": true, "h6": true, "ul": true, "ol": true, "li": true,
+	"table": true, "tr": true, "td": true, "th": true, "thead": true, "tbody": true,
+	"form": true, "input": true, "button": true, "select": true, "option": true,
+	"textarea": true, "label": true, "img": true, "svg": true, "path": true,
+
+	// Layout words
+	"container": true, "content": true, "wrapper": true, "header": true,
+	"footer": true, "main": true, "nav": true, "section": true, "article": true,
+	"aside": true, "menu": true, "sidebar": true,
+
+	// Common CSS/JS words
+	"hidden": true, "visible": true, "block": true, "inline": true, "flex": true,
+	"grid": true, "relative": true, "absolute": true, "fixed": true, "static": true,
+	"left": true, "right": true, "center": true, "top": true, "bottom": true,
+	"active": true, "inactive": true, "disabled": true, "enabled": true,
+	"selected": true, "checked": true, "expanded": true, "collapsed": true,
+
+	// Colors and sizes
+	"red": true, "blue": true, "green": true, "yellow": true, "black": true,
+	"white": true, "gray": true, "grey": true, "dark": true, "light": true,
+	"small": true, "medium": true, "large": true, "xl": true, "xs": true,
+	"sm": true, "md": true, "lg": true,
+
+	// Actions
+	"show": true, "hide": true, "toggle": true, "click": true, "hover": true,
+	"focus": true, "load": true, "ready": true, "change": true, "submit": true,
+	"reset": true, "close": true, "open": true, "start": true, "stop": true,
+	"play": true, "pause": true, "end": true, "begin": true, "finish": true,
+
+	// Boolean/Status
+	"true": true, "false": true, "null": true, "undefined": true, "none": true,
+	"auto": true, "inherit": true, "initial": true, "unset": true, "revert": true,
+	"yes": true, "no": true, "ok": true, "cancel": true, "done": true,
+
+	// Common operations
+	"edit": true, "view": true, "save": true, "delete": true, "remove": true,
+	"add": true, "create": true, "update": true, "modify": true, "copy": true,
+	"paste": true, "cut": true, "undo": true, "redo": true, "clear": true,
+
+	// Programming terms
+	"function": true, "return": true, "var": true, "let": true, "const": true,
+	"if": true, "else": true, "while": true, "do": true,
+	"switch": true, "case": true, "break": true, "continue": true,
+	"try": true, "catch": true, "finally": true, "throw": true,
+	"class": true, "extends": true, "import": true, "export": true,
+	"async": true, "await": true, "new": true, "this": true,
+
+	// Framework terms
+	"react": true, "vue": true, "angular": true, "jquery": true,
+	"bootstrap": true, "component": true, "props": true, "state": true,
+	"render": true, "mount": true, "unmount": true, "lifecycle": true,
+}
+
 // isCommonNonParameter filters out common words that are not parameters
 func isCommonNonParameter(param string) bool {
-	param = strings.ToLower(param)
-
-	// Common non-parameter words
-	commonWords := map[string]bool{
-		// Basic words
-		"a": true, "an": true, "the": true, "and": true, "or": true, "but": true,
-		"in": true, "on": true, "at": true, "to": true, "for": true, "of": true,
-		"with": true, "by": true, "from": true, "up": true, "about": true,
-		"into": true, "through": true, "during": true, "before": true, "after": true,
-
-		// HTML elements
-		"div": true, "span": true, "p": true, "h1": true, "h2": true, "h3": true,
-		"h4": true, "h5": true, "h6": true, "ul": true, "ol": true, "li": true,
-		"table": true, "tr": true, "td": true, "th": true, "thead": true, "tbody": true,
-		"form": true, "input": true, "button": true, "select": true, "option": true,
-		"textarea": true, "label": true, "img": true, "svg": true, "path": true,
-
-		// Layout words
-		"container": true, "content": true, "wrapper": true, "header": true,
-		"footer": true, "main": true, "nav": true, "section": true, "article": true,
-		"aside": true, "menu": true, "sidebar": true,
-
-		// Common CSS/JS words
-		"hidden": true, "visible": true, "block": true, "inline": true, "flex": true,
-		"grid": true, "relative": true, "absolute": true, "fixed": true, "static": true,
-		"left": true, "right": true, "center": true, "top": true, "bottom": true,
-		"active": true, "inactive": true, "disabled": true, "enabled": true,
-		"selected": true, "checked": true, "expanded": true, "collapsed": true,
-
-		// Colors and sizes
-		"red": true, "blue": true, "green": true, "yellow": true, "black": true,
-		"white": true, "gray": true, "grey": true, "dark": true, "light": true,
-		"small": true, "medium": true, "large": true, "xl": true, "xs": true,
-		"sm": true, "md": true, "lg": true,
-
-		// Actions
-		"show": true, "hide": true, "toggle": true, "click": true, "hover": true,
-		"focus": true, "load": true, "ready": true, "change": true, "submit": true,
-		"reset": true, "close": true, "open": true, "start": true, "stop": true,
-		"play": true, "pause": true, "end": true, "begin": true, "finish": true,
-
-		// Boolean/Status
-		"true": true, "false": true, "null": true, "undefined": true, "none": true,
-		"auto": true, "inherit": true, "initial": true, "unset": true, "revert": true,
-		"yes": true, "no": true, "ok": true, "cancel": true, "done": true,
-
-		// Common operations
-		"edit": true, "view": true, "save": true, "delete": true, "remove": true,
-		"add": true, "create": true, "update": true, "modify": true, "copy": true,
-		"paste": true, "cut": true, "undo": true, "redo": true, "clear": true,
-
-		// Ford/Automotive specific (adjust as needed)
-		"ford": true, "lincoln": true, "vehicle": true, "car": true, "truck": true,
-		"suv": true, "sedan": true, "coupe": true, "hybrid": true, "electric": true,
-		"gas": true, "diesel": true, "engine": true, "motor": true,
-
-		// Programming terms
-		"function": true, "return": true, "var": true, "let": true, "const": true,
-		"if": true, "else": true, "while": true, "do": true,
-		"switch": true, "case": true, "break": true, "continue": true,
-		"try": true, "catch": true, "finally": true, "throw": true,
-		"class": true, "extends": true, "import": true, "export": true,
-		"async": true, "await": true, "new": true, "this": true,
-
-		// Framework terms
-		"react": true, "vue": true, "angular": true, "jquery": true,
-		"bootstrap": true, "component": true, "props": true, "state": true,
-		"render": true, "mount": true, "unmount": true, "lifecycle": true,
-	}
-
-	return commonWords[param]
+	return commonWords[strings.ToLower(param)]
 }
 
 // CleanParameterList cleans a list of parameters and handles = splitting
@@ -290,21 +275,78 @@ func init() {
 	}
 }
 
-// IsSusParameter determines if a parameter is a JavaScript dangerous sink
-func IsSusParameter(param string) (bool, string) {
-	paramLower := strings.ToLower(param)
+// sinksByLength holds every sink name, longest first, for deterministic
+// prefix/suffix matching.
+var sinksByLength []string
 
-	// Check for exact matches first
-	if vulnType, exists := jsDangerousSinkMap[paramLower]; exists {
+func init() {
+	for sink := range jsDangerousSinkMap {
+		sinksByLength = append(sinksByLength, sink)
+	}
+	sort.Slice(sinksByLength, func(i, j int) bool {
+		if len(sinksByLength[i]) != len(sinksByLength[j]) {
+			return len(sinksByLength[i]) > len(sinksByLength[j])
+		}
+		return sinksByLength[i] < sinksByLength[j]
+	})
+}
+
+// IsSusParameter determines if a parameter name refers to a JavaScript
+// dangerous sink. It matches the whole name, its words (redirect_url,
+// redirectUrl, callback-uri) and, for concatenated names, sinks at the start
+// (4+ chars, e.g. callbackfn) or end (3+ chars, e.g. returnurl). Plain
+// substring matching is avoided: it flagged names like "width" (id) or
+// "on" (inside "onclick").
+func IsSusParameter(param string) (bool, string) {
+	lower := strings.ToLower(param)
+	if vulnType, ok := jsDangerousSinkMap[lower]; ok {
 		return true, vulnType
 	}
-
-	// Check for partial matches for JavaScript dangerous sinks
-	for sink, vulnType := range jsDangerousSinkMap {
-		if strings.Contains(paramLower, sink) || strings.Contains(sink, paramLower) {
+	for _, word := range splitWords(param) {
+		if vulnType, ok := jsDangerousSinkMap[word]; ok {
 			return true, vulnType
 		}
 	}
-
+	for _, sink := range sinksByLength {
+		if len(sink) >= len(lower) {
+			continue
+		}
+		if (len(sink) >= 4 && strings.HasPrefix(lower, sink)) || (len(sink) >= 3 && strings.HasSuffix(lower, sink)) {
+			return true, jsDangerousSinkMap[sink]
+		}
+	}
 	return false, ""
+}
+
+// splitWords splits snake_case, kebab-case and camelCase names into lowercase
+// words: "redirectURLValue" -> [redirect url value].
+func splitWords(s string) []string {
+	var words []string
+	runes := []rune(s)
+	start := -1
+	flush := func(end int) {
+		if start >= 0 && end > start {
+			words = append(words, strings.ToLower(string(runes[start:end])))
+		}
+		start = -1
+	}
+	for i, r := range runes {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			flush(i)
+			continue
+		}
+		if start < 0 {
+			start = i
+			continue
+		}
+		prev := runes[i-1]
+		lowerToUpper := unicode.IsUpper(r) && (unicode.IsLower(prev) || unicode.IsDigit(prev))
+		acronymEnd := unicode.IsUpper(r) && unicode.IsUpper(prev) && i+1 < len(runes) && unicode.IsLower(runes[i+1])
+		if lowerToUpper || acronymEnd {
+			flush(i)
+			start = i
+		}
+	}
+	flush(len(runes))
+	return words
 }

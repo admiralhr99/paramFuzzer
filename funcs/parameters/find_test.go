@@ -1,0 +1,90 @@
+package parameters
+
+import (
+	"strings"
+	"testing"
+)
+
+const sampleHTML = `<html><head><meta name="csrf-token" content="abc123"></head><body>
+<a href="/search?q=shoes&amp;category=men&amp;sort_by=price">Search</a>
+<a href="/item?item_id=5&page=2">Item</a>
+<form action="/login?next_url=/home&lang=en" method="POST">
+  <input type="text" name="username" id="user-field">
+  <input type="password" name="password">
+  <label for="remember_me">Remember</label>
+</form>
+<script>
+  let { userId, sessionKey } = window.cfg;
+  fetch("/api/v1/orders/{orderId}/items?includeArchived=true&limit=10", { headers: { "X-Api-Key": key } });
+  var redirectUrl = new URLSearchParams(location.search).get("returnTo");
+  localStorage.setItem("authToken", t);
+  router.get("/users/:accountId/profile", h);
+</script></body></html>`
+
+func set(list []string) map[string]bool {
+	m := make(map[string]bool, len(list))
+	for _, v := range list {
+		m[v] = true
+	}
+	return m
+}
+
+func TestFindHTML(t *testing.T) {
+	got := set(Find("https://shop.example/?ref=home", sampleHTML, "text/html; charset=utf-8"))
+	for _, want := range []string{
+		"ref", "category", "sort_by", "item_id", "page", "next_url", "lang",
+		"username", "password", "user-field", "remember_me", "userId", "sessionKey",
+		"orderId", "includeArchived", "limit", "X-Api-Key", "returnTo", "authToken",
+		"accountId", "redirectUrl",
+	} {
+		if !got[want] {
+			t.Errorf("missing %q", want)
+		}
+	}
+	for _, bad := range []string{"i--", "data-", "123abc"} {
+		if got[bad] {
+			t.Errorf("unexpected %q", bad)
+		}
+	}
+}
+
+func TestFindJavaScriptSkipsMarkupRules(t *testing.T) {
+	js := `var tpl = '<input name="fromMarkup">'; function go(alphaArg, betaArg) {}`
+	for _, ct := range []string{"application/javascript; charset=utf-8", "text/javascript", "application/x-javascript"} {
+		got := set(Find("https://x.example/app.js", js, ct))
+		if got["fromMarkup"] {
+			t.Errorf("%s: markup rule applied to JavaScript", ct)
+		}
+		if !got["alphaArg"] || !got["betaArg"] {
+			t.Errorf("%s: function parameters missing: %v", ct, got)
+		}
+	}
+	if !set(Find("https://x.example/", js, "text/html"))["fromMarkup"] {
+		t.Error("markup rule not applied to HTML")
+	}
+}
+
+func TestFunctionCallsOnOneLine(t *testing.T) {
+	// Minified bundles are one line; every call must be seen, not just the last.
+	body := `a.get("firstKey");b.set("secondKey",1);c.call("thirdKey")`
+	got := set(Find("", body, "application/javascript"))
+	for _, want := range []string{"firstKey", "secondKey", "thirdKey"} {
+		if !got[want] {
+			t.Errorf("missing %q from one-line bundle", want)
+		}
+	}
+}
+
+func TestNestedObjectsEveryOccurrence(t *testing.T) {
+	body := `JSON.stringify({ alphaKey: 1 }); x(); JSON.stringify({ "betaKey": 2 });`
+	keys := set(nestedObjectKeys(body))
+	if !keys["alphaKey"] || !keys["betaKey"] {
+		t.Fatalf("nested keys = %v", keys)
+	}
+}
+
+func TestQueryKeys(t *testing.T) {
+	if got := strings.Join(queryKeys("a=1&amp;b=2&c&=x"), ","); got != "a,b,c" {
+		t.Fatalf("queryKeys = %q", got)
+	}
+}

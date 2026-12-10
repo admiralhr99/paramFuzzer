@@ -1,32 +1,36 @@
 package main
 
 import (
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+
+	"github.com/admiralhr99/paramFuzzer/funcs/active"
 	"github.com/admiralhr99/paramFuzzer/funcs/opt"
 	"github.com/admiralhr99/paramFuzzer/funcs/run"
 	"github.com/admiralhr99/paramFuzzer/funcs/utils"
 	"github.com/admiralhr99/paramFuzzer/funcs/validate"
 	"github.com/projectdiscovery/goflags"
-	"sync"
+	"github.com/projectdiscovery/gologger"
+	"github.com/projectdiscovery/gologger/levels"
 )
 
-var (
-	wg        sync.WaitGroup
-	myOptions = &opt.Options{}
-)
+var myOptions = &opt.Options{}
 
 const (
-	VERSION = "2.2.0"
+	VERSION = "2.3.0"
 )
 
 func ReadFlags() *goflags.FlagSet {
 	flagSet := goflags.NewFlagSet()
 	flagSet.SetDescription("Find All Parameters")
 
-	// In the input group description
 	createGroup(flagSet, "input", "Input",
 		flagSet.StringVarP(&myOptions.InputUrls, "url", "u", "", "Input [Filename | URL with http/https] (stdin can also be used for input)"),
 		flagSet.StringVarP(&myOptions.InputDIR, "directory", "dir", "", "Stored requests/responses files directory path (offline)"),
-		flagSet.StringVarP(&myOptions.InputHttpRequest, "request", "r", "", "File containing the raw http request"),
+		flagSet.StringVarP(&myOptions.InputHttpRequest, "request", "r", "", "File containing the raw http request (with -u, used as a template for every URL)"),
+		flagSet.StringVar(&myOptions.RequestScheme, "scheme", "", "Scheme for -r when the request line is a path: http or https (default: https, or http for port 80)"),
 	)
 
 	createGroup(flagSet, "rate-limit", "Rate-Limit",
@@ -38,7 +42,7 @@ func ReadFlags() *goflags.FlagSet {
 		flagSet.BoolVarP(&myOptions.CrawlMode, "crawl", "c", false, "Crawl pages to extract their parameters"),
 		flagSet.IntVarP(&myOptions.MaxDepth, "depth", "d", 2, "maximum depth to crawl"),
 		flagSet.DurationVarP(&myOptions.CrawlDuration, "crawl-duration", "ct", 0, "maximum duration to crawl the target"),
-		flagSet.BoolVarP(&myOptions.Headless, "headless", "hl", false, "Discover parameters with headless browser"),
+		flagSet.BoolVarP(&myOptions.Headless, "headless", "hl", false, "Discover parameters with headless browser (with -c: headless crawling)"),
 		flagSet.VarP(&myOptions.CustomHeaders, "header", "H", "Header `\"Name: Value\"`, separated by colon. Multiple -H flags are accepted."),
 		flagSet.StringVarP(&myOptions.RequestHttpMethod, "method", "X", "GET", "HTTP method to use"),
 		flagSet.StringVarP(&myOptions.RequestBody, "body", "b", "", "POST data"),
@@ -48,10 +52,10 @@ func ReadFlags() *goflags.FlagSet {
 	createGroup(flagSet, "output", "Output",
 		flagSet.StringVarP(&myOptions.OutputFile, "output", "o", "", "File to write output to (default: console output)"),
 		flagSet.IntVarP(&myOptions.MaxLength, "max-length", "xl", 30, "Maximum length of words"),
-		flagSet.IntVarP(&myOptions.MinLength, "min-length", "nl", 0, "Minimum length of words"),
+		flagSet.IntVarP(&myOptions.MinLength, "min-length", "nl", 2, "Minimum length of words (1 keeps names like q)"),
 		flagSet.BoolVar(&myOptions.SilentMode, "silent", false, "Disables the banner and verbose output"),
 		flagSet.BoolVar(&myOptions.ReportSusParams, "sus", false, "Identify and report suspicious parameters"),
-		flagSet.StringVar(&myOptions.OutputSortOrder, "sort", "alpha", "Sort parameters: alpha, length, or none"),
+		flagSet.StringVar(&myOptions.OutputSortOrder, "sort", "alpha", "Sort parameters in the output file: alpha, length, sus or none"),
 		flagSet.StringVar(&myOptions.ExportFormat, "format", "txt", "Output format: txt, csv, or json"),
 		flagSet.BoolVar(&myOptions.IncludeOrigin, "include-origin", false, "Include parameter origin in output"),
 	)
@@ -64,31 +68,51 @@ func ReadFlags() *goflags.FlagSet {
 
 func main() {
 	_ = ReadFlags()
-	if myOptions.InputHttpRequest != "" {
-		utils.ParseHttpRequest(myOptions)
+	if myOptions.SilentMode {
+		gologger.DefaultLogger.SetMaxLevel(levels.LevelError)
 	}
-	err := validate.Options(myOptions)
-	utils.CheckError(err)
 
-	// Get input channel (streaming)
+	// Parse -r first: the method/body it carries take part in validation.
+	if myOptions.InputHttpRequest != "" {
+		utils.CheckError(utils.ParseHttpRequest(myOptions))
+	}
+	utils.CheckError(validate.Options(myOptions))
+
 	channel := utils.GetInput(myOptions)
+	utils.ShowBanner(VERSION, utils.GetInputEstimate(myOptions), myOptions)
 
-	// Get estimated count for banner (might be -1 for unknown)
-	inputCount := utils.GetInputEstimate(myOptions)
-	utils.ShowBanner(VERSION, inputCount, myOptions)
+	collector := run.NewCollector(myOptions, os.Stdout)
 
-	// REMOVED: No longer automatically create output file
-	// Only create file if user explicitly set -o flag
-	// _, _ = os.Create(myOptions.OutputFile)
+	// Ctrl+C: keep what was found so far instead of losing it.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigs
+		gologger.Warning().Msg("Interrupted, saving results collected so far")
+		finish(collector)
+		os.Exit(130)
+	}()
 
-	// Start worker goroutines
+	var wg sync.WaitGroup
 	for i := 0; i < myOptions.Thread; i++ {
 		wg.Add(1)
-		go run.Start(channel, myOptions, &wg)
+		go run.Start(channel, myOptions, collector, &wg)
 	}
 	wg.Wait()
 
-	defer utils.FinalMessage(myOptions)
+	signal.Stop(sigs)
+	finish(collector)
+}
+
+var finishOnce sync.Once
+
+func finish(collector *run.Collector) {
+	finishOnce.Do(func() {
+		active.Shutdown()
+		unique, err := collector.Finish()
+		utils.CheckError(err)
+		utils.FinalMessage(myOptions, unique)
+	})
 }
 
 func createGroup(flagSet *goflags.FlagSet, groupName, description string, flags ...*goflags.FlagData) {

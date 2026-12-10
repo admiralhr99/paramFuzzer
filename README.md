@@ -47,8 +47,12 @@ paramfuzzer -u https://example.com
 # Save to file
 paramfuzzer -u https://example.com -o parameters.txt
 
-# Use raw HTTP request
+# Use raw HTTP request (Burp "Copy to file"); https is assumed unless the Host is on port 80
 paramfuzzer -r request.txt
+paramfuzzer -r request.txt -scheme http
+
+# Use a raw request as a template (method, headers, body) for a list of URLs
+paramfuzzer -r authenticated_request.txt -u urls.txt -t 10 -o params.txt
 
 # Silent mode (clean output)
 paramfuzzer -u https://example.com --silent
@@ -107,14 +111,15 @@ Automatically identifies parameters commonly associated with:
 ```
 INPUT:
    -u, -url string          Target URL or file containing URLs
-   -r, -request string      Raw HTTP request file
+   -r, -request string      Raw HTTP request file (with -u: template for every URL)
+   -scheme string           Scheme for -r when the request line is a path: http or https
    -dir string              Directory containing request/response files
 
 CONFIGURATIONS:
    -c, -crawl              Enable crawling mode
    -d, -depth int          Maximum crawl depth (default: 2)
    -ct, -crawl-duration    Maximum crawl duration (e.g., 60s, 5m)
-   -hl, -headless          Use headless browser
+   -hl, -headless          Use headless browser (with -c: headless crawling via installed Chrome)
    -H, -header strings     Custom headers ("Name: Value")
    -X, -method string      HTTP method (default: GET)
    -b, -body string        POST data
@@ -129,8 +134,8 @@ OUTPUT:
 
 FILTERING:
    -xl, -max-length int    Maximum parameter length (default: 30)
-   -nl, -min-length int    Minimum parameter length (default: 0)
-   --sort string          Sort order: alpha, length, sus (default: alpha)
+   -nl, -min-length int    Minimum parameter length (default: 2; use 1 to keep names like q)
+   --sort string          Sort order for the output file: alpha, length, sus, none (default: alpha)
 
 RATE LIMITING:
    -t, -thread int         Number of threads (default: 1)
@@ -199,6 +204,14 @@ Found 3 suspicious parameters (50.0%)
   }
 ]
 ```
+
+### Notes
+
+- Results are deduplicated across all URLs and threads; each parameter is printed once as it is found and the output file is written once at the end. With `--include-origin`, every (parameter, URL) pair is kept.
+- Ctrl+C stops the scan and still saves what was collected so far.
+- Lines from `-u`/stdin that aren't `http(s)://` URLs, or that point to static files (images, fonts, CSS...), are skipped.
+- `--silent` hides the banner and info/warning logs; with `-o` it prints nothing to stdout.
+- Headless mode starts one Chrome and opens a tab per URL.
 
 ## ⚡ Performance
 

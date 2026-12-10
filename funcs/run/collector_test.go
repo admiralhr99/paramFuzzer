@@ -1,0 +1,85 @@
+package run
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/admiralhr99/paramFuzzer/funcs/opt"
+	"github.com/admiralhr99/paramFuzzer/funcs/utils"
+)
+
+func TestCollectorConcurrentExport(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "params.json")
+	options := &opt.Options{OutputFile: out, ExportFormat: "json", OutputSortOrder: "alpha", SilentMode: true}
+	var stdout bytes.Buffer
+	c := NewCollector(options, &stdout)
+
+	var wg sync.WaitGroup
+	for w := 0; w < 8; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				c.Add(utils.Parameter{Name: fmt.Sprintf("param%d", i%50)})
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	n, err := c.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 50 {
+		t.Fatalf("unique = %d, want 50", n)
+	}
+	if stdout.Len() != 0 {
+		t.Fatal("--silent with -o must not print to stdout")
+	}
+	var got []utils.Parameter
+	b, _ := os.ReadFile(out)
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatalf("output is not valid JSON: %v\n%s", err, b)
+	}
+	if len(got) != 50 || got[0].Name != "param0" {
+		t.Fatalf("got %d params, first %q", len(got), got[0].Name)
+	}
+	// Finish is idempotent and Add after Finish is ignored.
+	c.Add(utils.Parameter{Name: "late"})
+	if n2, _ := c.Finish(); n2 != 50 {
+		t.Fatalf("second Finish = %d", n2)
+	}
+}
+
+func TestCollectorOriginAndConsole(t *testing.T) {
+	options := &opt.Options{IncludeOrigin: true, OutputSortOrder: "alpha", ExportFormat: "txt"}
+	var stdout bytes.Buffer
+	c := NewCollector(options, &stdout)
+	c.Add(utils.Parameter{Name: "id", Origin: "https://a.test/"})
+	c.Add(utils.Parameter{Name: "id", Origin: "https://a.test/"})
+	c.Add(utils.Parameter{Name: "id", Origin: "https://b.test/"})
+	if n, _ := c.Finish(); n != 2 {
+		t.Fatalf("with -include-origin each (name, origin) pair is kept once; got %d", n)
+	}
+	if strings.Count(stdout.String(), "\n") != 2 || !strings.Contains(stdout.String(), "id [origin: https://b.test/]") {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+func TestDoOfflineOrigin(t *testing.T) {
+	options := &opt.Options{}
+	params, origin := Do(utils.Input{Name: "resp1.txt", Body: "https://t.test/page?token=1\nContent-Type: text/html\n\n<input name=\"email\">"}, options)
+	if origin != "https://t.test/page?token=1" {
+		t.Fatalf("origin = %q", origin)
+	}
+	got := strings.Join(params, ",")
+	if !strings.Contains(got, "token") || !strings.Contains(got, "email") {
+		t.Fatalf("params = %s", got)
+	}
+}

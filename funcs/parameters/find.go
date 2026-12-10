@@ -1,381 +1,275 @@
 package parameters
 
 import (
-	"github.com/admiralhr99/paramFuzzer/funcs/utils"
+	"mime"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
-func Find(link string, body string, cnHeader string) []string {
-	var allParameter []string
+// extractor is one pattern applied to a response body. Patterns are compiled
+// once at startup instead of on every response.
+type extractor struct {
+	re     *regexp.Regexp
+	groups []int
+	split  bool // the captured text is a comma-separated list of names
+}
 
-	// Get parameter from url
-	linkParameter := QueryStringKey(link)
-	allParameter = append(allParameter, linkParameter...)
+func ex(pattern string, groups ...int) extractor {
+	return extractor{re: regexp.MustCompile(pattern), groups: groups}
+}
 
-	// Enhanced Variable Name extraction with improved spacing handling
-	variableNamesRegex := utils.MyRegex(`(let|const|var)\s+([\w\,\s]+)\s*?(\n|\r|;|=)`, body, []int{2})
-	var variableNames []string
-	for _, v := range variableNamesRegex {
-		for _, j := range strings.Split(v, ",") {
-			variableNames = append(variableNames, strings.Replace(j, " ", "", -1))
-		}
-	}
-	allParameter = append(allParameter, variableNames...)
+func exSplit(pattern string, groups ...int) extractor {
+	e := ex(pattern, groups...)
+	e.split = true
+	return e
+}
 
-	// NEW: Function name extraction from const/let/var declarations
-	functionDeclarationNames := utils.MyRegex(`(let|const|var)\s+([\w\-]+)\s*=\s*(?:\([^)]*\)\s*=>|\(.*?\)\s*=>\s*\{|function)`, body, []int{2})
-	allParameter = append(allParameter, functionDeclarationNames...)
-
-	// NEW: Arrow function names with parameters
-	arrowFunctionNames := utils.MyRegex(`(let|const|var)\s+([\w\-]+)\s*=\s*\([^)]*\)\s*=>\s*`, body, []int{2})
-	allParameter = append(allParameter, arrowFunctionNames...)
-
-	// NEW: Variable assignments with getElementById, querySelector, etc.
-	domVariableAssignments := utils.MyRegex(`(let|const|var)\s+([\w\-]+)\s*=\s*document\.(?:getElementById|querySelector|querySelectorAll|getElementsByClassName)`, body, []int{2})
-	allParameter = append(allParameter, domVariableAssignments...)
-
-	// Enhanced ES6+ variable declarations
-	es6Variables := utils.MyRegex(`(let|const)\s*\{\s*([\w\s,]+)\s*\}\s*=`, body, []int{2})
-	for _, v := range es6Variables {
-		for _, j := range strings.Split(v, ",") {
-			cleaned := strings.TrimSpace(j)
-			if cleaned != "" {
-				variableNames = append(variableNames, cleaned)
+func (e extractor) run(body string, out []string) []string {
+	for _, m := range e.re.FindAllStringSubmatch(body, -1) {
+		for _, g := range e.groups {
+			if g >= len(m) || m[g] == "" {
+				continue
+			}
+			if !e.split {
+				out = append(out, m[g])
+				continue
+			}
+			for _, part := range strings.Split(m[g], ",") {
+				if part = strings.TrimSpace(part); part != "" {
+					out = append(out, part)
+				}
 			}
 		}
 	}
-	allParameter = append(allParameter, variableNames...)
+	return out
+}
 
+// Extractors applied to every body.
+var commonExtractors = []extractor{
+	// Variable names (let a, b = ...)
+	exSplit(`(let|const|var)\s+([\w,\s]+)\s*?(\n|\r|;|=)`, 2),
+	// Function names from const/let/var declarations
+	ex(`(let|const|var)\s+([\w\-]+)\s*=\s*(?:\([^)]*\)\s*=>|\(.*?\)\s*=>\s*\{|function)`, 2),
+	// Arrow function names with parameters
+	ex(`(let|const|var)\s+([\w\-]+)\s*=\s*\([^)]*\)\s*=>\s*`, 2),
+	// Variable assignments with getElementById, querySelector, etc.
+	ex(`(let|const|var)\s+([\w\-]+)\s*=\s*document\.(?:getElementById|querySelector|querySelectorAll|getElementsByClassName)`, 2),
+	// ES6 object destructuring
+	exSplit(`(let|const)\s*\{\s*([\w\s,]+)\s*\}\s*=`, 2),
 	// Array destructuring
-	arrayDestructuring := utils.MyRegex(`(let|const|var)\s*\[\s*([\w\s,]+)\s*\]\s*=`, body, []int{2})
-	for _, v := range arrayDestructuring {
-		for _, j := range strings.Split(v, ",") {
-			cleaned := strings.TrimSpace(j)
-			if cleaned != "" {
-				allParameter = append(allParameter, cleaned)
-			}
-		}
-	}
-
-	// Enhanced Json and Object keys
-	jsonObjectKey := utils.MyRegex(`["|']([\w\-]+)["|']\s*?:`, body, []int{1})
-	allParameter = append(allParameter, jsonObjectKey...)
-
-	// NEW: Enhanced unquoted object properties (common in JS objects)
-	unquotedObjectKeys := utils.MyRegex(`^\s*([\w\-]+)\s*:\s*`, body, []int{1})
-	allParameter = append(allParameter, unquotedObjectKeys...)
-
-	// NEW: Object properties in multi-line objects
-	objectPropertiesMultiline := utils.MyRegex(`\n\s*([\w\-]+)\s*:\s*[^,\n}]+[,}]`, body, []int{1})
-	allParameter = append(allParameter, objectPropertiesMultiline...)
-
+	exSplit(`(let|const|var)\s*\[\s*([\w\s,]+)\s*\]\s*=`, 2),
+	// JSON and object keys
+	ex(`["']([\w\-]+)["']\s*?:`, 1),
+	// Unquoted object property at the start of the body
+	ex(`^\s*([\w\-]+)\s*:\s*`, 1),
+	// Object properties in multi-line objects
+	ex(`\n\s*([\w\-]+)\s*:\s*[^,\n}]+[,}]`, 1),
 	// Object keys without quotes (ES6 shorthand)
-	objectKeysNoQuotes := utils.MyRegex(`\{\s*([\w\-]+)\s*[,}]`, body, []int{1})
-	allParameter = append(allParameter, objectKeysNoQuotes...)
-
+	ex(`\{\s*([\w\-]+)\s*[,}]`, 1),
 	// Object method definitions
-	objectMethods := utils.MyRegex(`([\w\-]+)\s*\([^)]*\)\s*\{`, body, []int{1})
-	allParameter = append(allParameter, objectMethods...)
-
-	// Enhanced String format variable
-	stringFormat := utils.MyRegex(`\${(\s*[\w\-]+)\s*}`, body, []int{1})
-	allParameter = append(allParameter, stringFormat...)
-
+	ex(`([\w\-]+)\s*\([^)]*\)\s*\{`, 1),
+	// String format variable
+	ex(`\$\{\s*([\w\-]+)\s*\}`, 1),
 	// Template literal variables
-	templateLiterals := utils.MyRegex(`\$\{[^}]*?([\w\-]+)[^}]*?\}`, body, []int{1})
-	allParameter = append(allParameter, templateLiterals...)
-
-	// Enhanced Function input (keeping original complexity)
-	funcInput := utils.MyRegex(`.*\(\s*["|']?([\w\-]+)["|']?\s*(\,\s*["|']?([\w\-]+)["|']?\s*)?(\,\s*["|']?([\w\-]+)["|']?\s*)?(\,\s*["|']?([\w\-]+)["|']?\s*)?(\,\s*["|']?([\w\-]+)["|']?\s*)?(\,\s*["|']?([\w\-]+)["|']?\s*)?(\,\s*["|']?([\w\-]+)["|']?\s*)?(\,\s*["|']?([\w\-]+)["|']?\s*)?(\,\s*["|']?([\w\-]+)["|']?\s*)?(\,\s*["|']?([\w\-]+)["|']?\s*)?\)`,
-		body, []int{1, 3, 5, 7, 9, 11, 13, 15, 17, 19})
-	allParameter = append(allParameter, funcInput...)
-
+	ex(`\$\{[^}]*?([\w\-]+)[^}]*?\}`, 1),
+	// Function call inputs (up to 10 arguments, quoted or not)
+	ex(`\(\s*["']?([\w\-]+)["']?\s*(\,\s*["']?([\w\-]+)["']?\s*)?(\,\s*["']?([\w\-]+)["']?\s*)?(\,\s*["']?([\w\-]+)["']?\s*)?(\,\s*["']?([\w\-]+)["']?\s*)?(\,\s*["']?([\w\-]+)["']?\s*)?(\,\s*["']?([\w\-]+)["']?\s*)?(\,\s*["']?([\w\-]+)["']?\s*)?(\,\s*["']?([\w\-]+)["']?\s*)?(\,\s*["']?([\w\-]+)["']?\s*)?\)`,
+		1, 3, 5, 7, 9, 11, 13, 15, 17, 19),
 	// Arrow function parameters
-	arrowFunctions := utils.MyRegex(`([\w\-]+)\s*=>\s*`, body, []int{1})
-	allParameter = append(allParameter, arrowFunctions...)
-
+	ex(`([\w\-]+)\s*=>\s*`, 1),
 	// Multi-parameter arrow functions
-	arrowFunctionMulti := utils.MyRegex(`\(\s*([\w\-,\s]+)\s*\)\s*=>\s*`, body, []int{1})
-	for _, v := range arrowFunctionMulti {
-		for _, j := range strings.Split(v, ",") {
-			cleaned := strings.TrimSpace(j)
-			if cleaned != "" {
-				allParameter = append(allParameter, cleaned)
-			}
-		}
-	}
-
+	exSplit(`\(\s*([\w\-,\s]+)\s*\)\s*=>\s*`, 1),
 	// Function declarations with parameters
-	functionDeclarations := utils.MyRegex(`function\s+[\w\-]+\s*\(\s*([\w\-,\s]*)\s*\)`, body, []int{1})
-	for _, v := range functionDeclarations {
-		for _, j := range strings.Split(v, ",") {
-			cleaned := strings.TrimSpace(j)
-			if cleaned != "" {
-				allParameter = append(allParameter, cleaned)
-			}
-		}
-	}
-
-	// Enhanced Path Input
-	pathInput := utils.MyRegex(`\/\{(.*)\}`, body, []int{1})
-	allParameter = append(allParameter, pathInput...)
-
-	// REST API path parameters
-	restApiParams := utils.MyRegex(`\/:([\w\-]+)`, body, []int{1})
-	allParameter = append(allParameter, restApiParams...)
-
+	exSplit(`function\s+[\w\-]+\s*\(\s*([\w\-,\s]*)\s*\)`, 1),
+	// Path parameters: /{id} (OpenAPI style)
+	ex(`/\{([\w\-]+)\}`, 1),
+	// REST API path parameters: /:id
+	ex(`/:([\w\-]+)`, 1),
 	// Express.js style parameters
-	expressParams := utils.MyRegex(`req\.params\.([\w\-]+)`, body, []int{1})
-	allParameter = append(allParameter, expressParams...)
-
-	// Enhanced Query string key in source
-	queryString := utils.MyRegex(`(\?([\w\-]+)=)|(\&([\w\-]+)=)`, body, []int{2, 4})
-	allParameter = append(allParameter, queryString...)
-
-	// URL search params
-	urlSearchParams := utils.MyRegex(`URLSearchParams[^}]*?get\s*\(\s*["|']([\w\-]+)["|']`, body, []int{1})
-	allParameter = append(allParameter, urlSearchParams...)
-
+	ex(`req\.params\.([\w\-]+)`, 1),
+	// Query string keys in source (?a= &b= and HTML-encoded &amp;c=)
+	ex(`(?:\?|&amp;|&)([\w\-]+)=`, 1),
+	// URLSearchParams.get("x")
+	ex(`URLSearchParams[^}]*?get\s*\(\s*["']([\w\-]+)["']`, 1),
 	// Query selector parameters
-	querySelector := utils.MyRegex(`querySelector\s*\(\s*["|'][^"']*?([\w\-]+)[^"']*?["|']`, body, []int{1})
-	allParameter = append(allParameter, querySelector...)
-
-	// Added from GAP.py - Enhanced Query parameters in JavaScript
-	jsParamRegex := utils.MyRegex(`[?&][a-zA-Z0-9_\-]{3,}=`, body, []int{0})
-	for _, p := range jsParamRegex {
-		param := strings.TrimPrefix(strings.TrimPrefix(p, "?"), "&")
-		param = strings.TrimSuffix(param, "=")
-		if param != "" {
-			allParameter = append(allParameter, param)
-		}
-	}
-
-	// URL parameter extraction from strings
-	urlParamsInStrings := utils.MyRegex(`["|']/[^"']*\?([\w\-]+=[\w\-]*&?)([^"']*)["|']`, body, []int{1})
-	for _, paramString := range urlParamsInStrings {
-		params := strings.Split(paramString, "&")
-		for _, param := range params {
-			if strings.Contains(param, "=") {
-				key := strings.Split(param, "=")[0]
-				if key != "" {
-					allParameter = append(allParameter, key)
-				}
-			}
-		}
-	}
-
-	// Enhanced request/response parameter extraction
-	requestParams := utils.MyRegex(`req(?:uest)?\.(?:query|body|params)\.([\w\-]+)`, body, []int{1})
-	allParameter = append(allParameter, requestParams...)
-
-	// Form data extraction
-	formDataParams := utils.MyRegex(`FormData[^}]*?append\s*\(\s*["|']([\w\-]+)["|']`, body, []int{1})
-	allParameter = append(allParameter, formDataParams...)
-
+	ex(`querySelector\s*\(\s*["'][^"']*?([\w\-]+)[^"']*?["']`, 1),
+	// Request/response parameter access
+	ex(`req(?:uest)?\.(?:query|body|params)\.([\w\-]+)`, 1),
+	// FormData.append("x", ...)
+	ex(`FormData[^}]*?append\s*\(\s*["']([\w\-]+)["']`, 1),
 	// AJAX data parameters
-	ajaxParams := utils.MyRegex(`data\s*:\s*\{[^}]*?([\w\-]+)\s*:`, body, []int{1})
-	allParameter = append(allParameter, ajaxParams...)
-
+	ex(`data\s*:\s*\{[^}]*?([\w\-]+)\s*:`, 1),
 	// Fetch API parameters
-	fetchParams := utils.MyRegex(`fetch\s*\([^)]*?\{[^}]*?([\w\-]+)\s*:`, body, []int{1})
-	allParameter = append(allParameter, fetchParams...)
-
+	ex(`fetch\s*\([^)]*?\{[^}]*?([\w\-]+)\s*:`, 1),
 	// localStorage/sessionStorage keys
-	storageKeys := utils.MyRegex(`(?:localStorage|sessionStorage)\.(?:getItem|setItem)\s*\(\s*["|']([\w\-]+)["|']`, body, []int{1})
-	allParameter = append(allParameter, storageKeys...)
-
-	// Cookie parameter extraction
-	cookieParams := utils.MyRegex(`document\.cookie[^;]*?([\w\-]+)\s*=`, body, []int{1})
-	allParameter = append(allParameter, cookieParams...)
-
-	// Event listener parameters
-	eventParams := utils.MyRegex(`addEventListener\s*\(\s*["|']([\w\-]+)["|']`, body, []int{1})
-	allParameter = append(allParameter, eventParams...)
-
+	ex(`(?:localStorage|sessionStorage)\.(?:getItem|setItem)\s*\(\s*["']([\w\-]+)["']`, 1),
+	// Cookie names
+	ex(`document\.cookie[^;]*?([\w\-]+)\s*=`, 1),
+	// Event listener names
+	ex(`addEventListener\s*\(\s*["']([\w\-]+)["']`, 1),
 	// React/Vue component props
-	componentProps := utils.MyRegex(`props\.([\w\-]+)`, body, []int{1})
-	allParameter = append(allParameter, componentProps...)
-
+	ex(`props\.([\w\-]+)`, 1),
 	// Vue.js data properties
-	vueDataProps := utils.MyRegex(`this\.([\w\-]+)`, body, []int{1})
-	allParameter = append(allParameter, vueDataProps...)
-
-	// Angular directive parameters
-	angularParams := utils.MyRegex(`\[\(?([\w\-]+)\)?\]`, body, []int{1})
-	allParameter = append(allParameter, angularParams...)
-
-	if cnHeader != "application/javascript" {
-		// NEW: Enhanced HTML id attribute extraction
-		htmlIdAttributes := utils.MyRegex(`id\s*=\s*["|']([\w\-]+)["|']`, body, []int{1})
-		allParameter = append(allParameter, htmlIdAttributes...)
-
-		// Enhanced Name HTML attribute
-		inputName := utils.MyRegex(`name\s*?=\s*?["|']([\w\-]+)["|']`, body, []int{1})
-		allParameter = append(allParameter, inputName...)
-
-		// Enhanced Class HTML attribute
-		inputClass := utils.MyRegex(`class\s*=\s*["|']([^"']*?)["|']`, body, []int{1})
-		for _, classes := range inputClass {
-			for _, class := range strings.Split(classes, " ") {
-				cleaned := strings.TrimSpace(class)
-				if cleaned != "" && len(cleaned) > 2 {
-					allParameter = append(allParameter, cleaned)
-				}
-			}
-		}
-
-		// Data attributes
-		dataAttributes := utils.MyRegex(`data-([\w\-]+)\s*=`, body, []int{1})
-		allParameter = append(allParameter, dataAttributes...)
-
-		// Aria attributes
-		ariaAttributes := utils.MyRegex(`aria-([\w\-]+)\s*=`, body, []int{1})
-		allParameter = append(allParameter, ariaAttributes...)
-
-		// For attributes in labels
-		forAttributes := utils.MyRegex(`for\s*=\s*["|']([\w\-]+)["|']`, body, []int{1})
-		allParameter = append(allParameter, forAttributes...)
-
-		// Action attributes in forms
-		actionAttributes := utils.MyRegex(`action\s*=\s*["|'][^"']*?\?([\w\-]+=[\w\-]*&?)*[^"']*?["|']`, body, []int{1})
-		allParameter = append(allParameter, actionAttributes...)
-
-		// Href attributes with parameters
-		hrefParams := utils.MyRegex(`href\s*=\s*["|'][^"']*?\?([\w\-]+=[\w\-]*&?)*[^"']*?["|']`, body, []int{1})
-		allParameter = append(allParameter, hrefParams...)
-
-		// Meta tag content extraction
-		metaContent := utils.MyRegex(`<meta[^>]*content\s*=\s*["|']([^"']+)["|']`, body, []int{1})
-		allParameter = append(allParameter, metaContent...)
-
-		// Meta tag property names
-		metaProps := utils.MyRegex(`<meta[^>]*(?:name|property)=["']([^"']+)["']`, body, []int{1})
-		allParameter = append(allParameter, metaProps...)
-	}
-
-	// XML attributes
-	if strings.Contains(cnHeader, "xml") {
-		xmlAtr := utils.MyRegex(`<([a-zA-Z0-9$_\.-]*?)>`, body, []int{1})
-		allParameter = append(allParameter, xmlAtr...)
-
-		// XML attribute names
-		xmlAttrs := utils.MyRegex(`<[^>]+\s([\w\-]+)=`, body, []int{1})
-		allParameter = append(allParameter, xmlAttrs...)
-	}
-
-	// Enhanced GAP.py - Nested JavaScript objects (keeping original complexity)
-	nestedObjects := utils.MyRegex(`(JSON\.stringify\(|dataLayer\.push\(|(var|let|const)\s+[\$A-Za-z0-9-_\[\]]+\s*=)\s*\{`, body, []int{0})
-	for _, match := range nestedObjects {
-		// Find the start of the object
-		start := strings.Index(body, match) + len(match)
-		// Find balanced closing brace
-		nested := 0
-		for i := start; i < len(body); i++ {
-			if body[i] == '{' {
-				nested++
-			} else if body[i] == '}' {
-				nested--
-				if nested < 0 {
-					// Extract object keys
-					objectContent := body[start:i]
-					keyRegex := utils.MyRegex(`["']([A-Za-z0-9_\-\.]+)["']\s*:`, objectContent, []int{1})
-					allParameter = append(allParameter, keyRegex...)
-
-					// Also extract unquoted keys
-					unquotedKeys := utils.MyRegex(`\s([A-Za-z_][A-Za-z0-9_\-]*)\s*:`, objectContent, []int{1})
-					allParameter = append(allParameter, unquotedKeys...)
-					break
-				}
-			}
-		}
-	}
-
-	// GraphQL query parameters
-	graphqlParams := utils.MyRegex(`query[^{]*\{[^}]*?([\w\-]+)\s*\(`, body, []int{1})
-	allParameter = append(allParameter, graphqlParams...)
-
+	ex(`this\.([\w\-]+)`, 1),
+	// Angular bindings
+	ex(`\[\(?([\w\-]+)\)?\]`, 1),
+	// GraphQL query fields with arguments
+	ex(`query[^{]*\{[^}]*?([\w\-]+)\s*\(`, 1),
 	// GraphQL variables
-	graphqlVars := utils.MyRegex(`variables\s*:\s*\{[^}]*?([\w\-]+)\s*:`, body, []int{1})
-	allParameter = append(allParameter, graphqlVars...)
-
-	// API endpoint parameters from comments
-	commentParams := utils.MyRegex(`//.*?@param\s+([\w\-]+)`, body, []int{1})
-	allParameter = append(allParameter, commentParams...)
-
+	ex(`variables\s*:\s*\{[^}]*?([\w\-]+)\s*:`, 1),
+	// @param in line comments
+	ex(`//.*?@param\s+([\w\-]+)`, 1),
 	// JSDoc parameters
-	jsdocParams := utils.MyRegex(`\*\s*@param\s+\{[^}]*\}\s+([\w\-]+)`, body, []int{1})
-	allParameter = append(allParameter, jsdocParams...)
-
+	ex(`\*\s*@param\s+\{[^}]*\}\s+([\w\-]+)`, 1),
 	// Environment variables
-	envVars := utils.MyRegex(`process\.env\.([\w\-]+)`, body, []int{1})
-	allParameter = append(allParameter, envVars...)
-
+	ex(`process\.env\.([\w\-]+)`, 1),
 	// Configuration object keys
-	configKeys := utils.MyRegex(`config\s*:\s*\{[^}]*?([\w\-]+)\s*:`, body, []int{1})
-	allParameter = append(allParameter, configKeys...)
-
-	// Database query parameters
-	dbParams := utils.MyRegex(`(?:WHERE|SELECT|INSERT|UPDATE)[^;]*?([\w\-]+)\s*=`, body, []int{1})
-	allParameter = append(allParameter, dbParams...)
-
+	ex(`config\s*:\s*\{[^}]*?([\w\-]+)\s*:`, 1),
+	// SQL-ish assignments
+	ex(`(?:WHERE|SELECT|INSERT|UPDATE)[^;]*?([\w\-]+)\s*=`, 1),
 	// Webhook parameters
-	webhookParams := utils.MyRegex(`webhook[^}]*?([\w\-]+)\s*:`, body, []int{1})
-	allParameter = append(allParameter, webhookParams...)
-
-	// Header parameters
-	headerParams := utils.MyRegex(`headers\s*:\s*\{[^}]*?([\w\-]+)\s*:`, body, []int{1})
-	allParameter = append(allParameter, headerParams...)
-
+	ex(`webhook[^}]*?([\w\-]+)\s*:`, 1),
+	// Header objects
+	ex(`headers\s*:\s*\{[^}]*?([\w\-]+)\s*:`, 1),
 	// Authorization parameters
-	authParams := utils.MyRegex(`(?:authorization|auth|token)[^}]*?([\w\-]+)\s*:`, body, []int{1})
-	allParameter = append(allParameter, authParams...)
+	ex(`(?:authorization|auth|token)[^}]*?([\w\-]+)\s*:`, 1),
+	// Dataset access (element.dataset.x)
+	ex(`dataset\.([\w\-]+)`, 1),
+	// CSS id selectors in strings
+	ex(`["']#([\w\-]+)["']`, 1),
+	// CSS class selectors in strings
+	ex(`["']\.([\w\-]+)["']`, 1),
+	// for loop variables
+	ex(`for\s*\(\s*(?:let|const|var)?\s*([\w\-]+)`, 1),
+	// forEach / map / filter callback parameters
+	ex(`forEach\s*\(\s*(?:\(?\s*)?([\w\-]+)`, 1),
+	ex(`\.map\s*\(\s*(?:\(?\s*)?([\w\-]+)`, 1),
+	ex(`\.filter\s*\(\s*(?:\(?\s*)?([\w\-]+)`, 1),
+}
 
-	// NEW: Dataset attribute extraction (data-* attributes)
-	datasetAttributes := utils.MyRegex(`dataset\.([\w\-]+)`, body, []int{1})
-	allParameter = append(allParameter, datasetAttributes...)
+// Extractors for markup; skipped for JavaScript responses.
+var htmlExtractors = []extractor{
+	ex(`id\s*=\s*["']([\w\-]+)["']`, 1),
+	ex(`name\s*?=\s*?["']([\w\-]+)["']`, 1),
+	ex(`data-([\w\-]+)\s*=`, 1),
+	ex(`aria-([\w\-]+)\s*=`, 1),
+	ex(`for\s*=\s*["']([\w\-]+)["']`, 1),
+	ex(`<meta[^>]*content\s*=\s*["']([^"']+)["']`, 1),
+	ex(`<meta[^>]*(?:name|property)=["']([^"']+)["']`, 1),
+}
 
-	// NEW: CSS selector extraction (for dynamic element selection)
-	cssSelectors := utils.MyRegex(`["|']#([\w\-]+)["|']`, body, []int{1})
-	allParameter = append(allParameter, cssSelectors...)
+var (
+	reClassAttr = regexp.MustCompile(`class\s*=\s*["']([^"']*?)["']`)
+	// href/action query strings; every key is extracted, not only the last one.
+	reLinkQuery = regexp.MustCompile(`(?:href|action)\s*=\s*["'][^"'?]*\?([^"'#]*)`)
+	// Query strings inside quoted paths in scripts: "/api?x=1&y=2"
+	reQuotedPathQuery = regexp.MustCompile(`["']/[^"'?]*\?([^"'#]*)["']`)
+	// GAP.py style query parameters
+	reGapQuery = regexp.MustCompile(`[?&][a-zA-Z0-9_\-]{3,}=`)
 
-	// NEW: CSS class selectors
-	cssClassSelectors := utils.MyRegex(`["|']\.([\w\-]+)["|']`, body, []int{1})
-	allParameter = append(allParameter, cssClassSelectors...)
+	reXMLTag  = regexp.MustCompile(`<([a-zA-Z0-9$_\.-]*?)>`)
+	reXMLAttr = regexp.MustCompile(`<[^>]+\s([\w\-]+)=`)
 
-	// NEW: Enhanced for loop variable extraction
-	forLoopVars := utils.MyRegex(`for\s*\(\s*(?:let|const|var)?\s*([\w\-]+)`, body, []int{1})
-	allParameter = append(allParameter, forLoopVars...)
+	// GAP.py: start of an object literal passed to JSON.stringify/dataLayer.push or assigned to a variable
+	reNestedObject   = regexp.MustCompile(`(?:JSON\.stringify\(|dataLayer\.push\(|(?:var|let|const)\s+[$A-Za-z0-9_\-\[\]]+\s*=)\s*\{`)
+	reNestedKey      = regexp.MustCompile(`["']([A-Za-z0-9_\-\.]+)["']\s*:`)
+	reNestedUnquoted = regexp.MustCompile(`\s([A-Za-z_][A-Za-z0-9_\-]*)\s*:`)
+)
 
-	// NEW: forEach parameter extraction
-	forEachParams := utils.MyRegex(`forEach\s*\(\s*(?:\(?\s*)?([\w\-]+)`, body, []int{1})
-	allParameter = append(allParameter, forEachParams...)
+// Find extracts candidate parameter names from a URL and its response body.
+// contentType is the response Content-Type (any case, parameters allowed).
+func Find(link string, body string, contentType string) []string {
+	all := QueryStringKey(link)
 
-	// NEW: Map function parameter extraction
-	mapParams := utils.MyRegex(`\.map\s*\(\s*(?:\(?\s*)?([\w\-]+)`, body, []int{1})
-	allParameter = append(allParameter, mapParams...)
+	for _, e := range commonExtractors {
+		all = e.run(body, all)
+	}
 
-	// NEW: Filter function parameter extraction
-	filterParams := utils.MyRegex(`\.filter\s*\(\s*(?:\(?\s*)?([\w\-]+)`, body, []int{1})
-	allParameter = append(allParameter, filterParams...)
+	for _, m := range reGapQuery.FindAllString(body, -1) {
+		all = append(all, strings.TrimSuffix(m[1:], "="))
+	}
+	for _, m := range reQuotedPathQuery.FindAllStringSubmatch(body, -1) {
+		all = append(all, queryKeys(m[1])...)
+	}
 
-	// ONLY CHANGED PART: Use new cleaner instead of old cleanup
-	// Basic cleanup first - remove empty and trim spaces
-	var rawParams []string
-	for _, v := range allParameter {
-		cleaned := strings.TrimSpace(v)
-		if cleaned != "" && len(cleaned) > 0 {
-			rawParams = append(rawParams, cleaned)
+	if !isJavaScript(contentType) {
+		for _, e := range htmlExtractors {
+			all = e.run(body, all)
+		}
+		for _, m := range reClassAttr.FindAllStringSubmatch(body, -1) {
+			for _, class := range strings.Fields(m[1]) {
+				if len(class) > 2 {
+					all = append(all, class)
+				}
+			}
+		}
+		for _, m := range reLinkQuery.FindAllStringSubmatch(body, -1) {
+			all = append(all, queryKeys(m[1])...)
 		}
 	}
 
-	// Remove basic duplicates
-	rawParams = utils.Unique(rawParams)
+	if strings.Contains(strings.ToLower(contentType), "xml") {
+		for _, m := range reXMLTag.FindAllStringSubmatch(body, -1) {
+			all = append(all, m[1])
+		}
+		for _, m := range reXMLAttr.FindAllStringSubmatch(body, -1) {
+			all = append(all, m[1])
+		}
+	}
 
-	// Apply the new enhanced cleaner with strict ASCII rules and = splitting
-	result := CleanParameterList(rawParams)
+	all = append(all, nestedObjectKeys(body)...)
 
-	return result
+	return CleanParameterList(all)
+}
+
+// nestedObjectKeys extracts keys of every object literal found by
+// reNestedObject, following braces to the end of each object.
+func nestedObjectKeys(body string) []string {
+	var keys []string
+	for _, loc := range reNestedObject.FindAllStringIndex(body, -1) {
+		start := loc[1]
+		depth := 0
+		for i := start; i < len(body); i++ {
+			switch body[i] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+			}
+			if depth < 0 {
+				obj := body[start:i]
+				for _, m := range reNestedKey.FindAllStringSubmatch(obj, -1) {
+					keys = append(keys, m[1])
+				}
+				for _, m := range reNestedUnquoted.FindAllStringSubmatch(obj, -1) {
+					keys = append(keys, m[1])
+				}
+				break
+			}
+		}
+	}
+	return keys
+}
+
+// queryKeys returns the keys of a raw query string, accepting both & and &amp;.
+func queryKeys(q string) []string {
+	var keys []string
+	for _, pair := range strings.Split(strings.ReplaceAll(q, "&amp;", "&"), "&") {
+		key, _, _ := strings.Cut(pair, "=")
+		if key = strings.TrimSpace(key); key != "" {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+func isJavaScript(contentType string) bool {
+	mt, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		mt = strings.ToLower(strings.TrimSpace(contentType))
+	}
+	return strings.Contains(mt, "javascript") || strings.Contains(mt, "ecmascript")
 }
 
 func QueryStringKey(link string) []string {
@@ -384,10 +278,8 @@ func QueryStringKey(link string) []string {
 	if err != nil {
 		return result
 	}
-
 	for k := range linkParsed.Query() {
 		result = append(result, k)
 	}
-
 	return result
 }
