@@ -3,6 +3,7 @@ package active
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	"github.com/admiralhr99/paramFuzzer/funcs/opt"
 	"github.com/admiralhr99/paramFuzzer/funcs/parameters"
@@ -18,21 +19,43 @@ import (
 // URL to stdout. It keeps the extension filter so OnResult only sees results
 // katana would have reported.
 type quietWriter struct {
-	opts *types.CrawlerOptions
+	opts  *types.CrawlerOptions
+	count atomic.Int64
 }
 
-func (w quietWriter) Close() error { return nil }
+func (w *quietWriter) Close() error { return nil }
 
-func (w quietWriter) WriteErr(*output.Error) error { return nil }
+func (w *quietWriter) WriteErr(*output.Error) error { return nil }
 
-func (w quietWriter) Write(r *output.Result) error {
+func (w *quietWriter) GetResultCount() int64 { return w.count.Load() }
+
+func (w *quietWriter) Write(r *output.Result) error {
 	if r == nil || r.Request == nil {
 		return errors.New("empty result")
 	}
 	if !w.opts.ValidatePath(r.Request.URL) {
 		return errors.New("filtered by extension")
 	}
+	w.count.Add(1)
 	return nil
+}
+
+// resultParams collects parameters from everything katana saw for one page:
+// the response body, the request (URL and body, e.g. a submitted form), the
+// forms katana parsed and, in headless mode, the XHR requests the page made.
+func resultParams(r output.Result) []string {
+	resp := r.Response
+	params := parameters.Find(r.Request.URL, resp.Body, resp.Resp.Header.Get("Content-Type"))
+	params = append(params, parameters.BodyKeys(r.Request.Body)...)
+	for _, form := range resp.Forms {
+		params = append(params, form.Parameters...)
+		params = append(params, parameters.QueryStringKey(form.Action)...)
+	}
+	for _, xhr := range resp.XhrRequests {
+		params = append(params, parameters.QueryStringKey(xhr.URL)...)
+		params = append(params, parameters.BodyKeys(xhr.Body)...)
+	}
+	return parameters.CleanParameterList(params)
 }
 
 func SimpleCrawl(link string, myOptions *opt.Options) []string {
@@ -49,6 +72,8 @@ func SimpleCrawl(link string, myOptions *opt.Options) []string {
 		Retries:                1,
 		Concurrency:            10,
 		Parallelism:            10,
+		FormExtraction:         true,
+		XhrExtraction:          myOptions.Headless,
 		Headless:               myOptions.Headless,
 		UseInstalledChrome:     myOptions.Headless, // same Chrome the -hl mode uses; no download
 		ShowBrowser:            false,
@@ -58,6 +83,8 @@ func SimpleCrawl(link string, myOptions *opt.Options) []string {
 		CustomHeaders:          myOptions.CustomHeaders,
 		IgnoreQueryParams:      false,
 		Delay:                  myOptions.Delay,
+		Scope:                  myOptions.CrawlScope,
+		OutOfScope:             myOptions.CrawlOutScope,
 		NoScope:                false,
 		DisplayOutScope:        false,
 		KnownFiles:             "all",
@@ -66,17 +93,17 @@ func SimpleCrawl(link string, myOptions *opt.Options) []string {
 			".webp", ".mov", ".mp3", ".m4a", ".m4p", ".ppt", ".pptx", ".scss", ".tif", ".tiff", ".ttf", ".otf", ".woff", ".woff2", ".bmp",
 			".ico", ".eot", ".htc", ".swf", ".rtf", ".image", ".rf"},
 		Silent:           true,
-		FieldScope:       "rdn",
+		FieldScope:       myOptions.FieldScope,
 		BodyReadSize:     MaxBodySize,
 		DisableRedirects: false,
-		RateLimit:        150,
+		RateLimit:        myOptions.RateLimit,
 		Strategy:         "depth-first",
 		Proxy:            myOptions.ProxyUrl,
 		OnResult: func(result output.Result) {
 			if !result.HasResponse() || result.Request == nil {
 				return
 			}
-			found := parameters.Find(result.Request.URL, result.Response.Body, result.Response.Resp.Header.Get("Content-Type"))
+			found := resultParams(result)
 			mu.Lock()
 			allParams = append(allParams, found...)
 			mu.Unlock()
@@ -92,7 +119,7 @@ func SimpleCrawl(link string, myOptions *opt.Options) []string {
 	if crawlerOptions.OutputWriter != nil {
 		crawlerOptions.OutputWriter.Close()
 	}
-	crawlerOptions.OutputWriter = quietWriter{opts: crawlerOptions}
+	crawlerOptions.OutputWriter = &quietWriter{opts: crawlerOptions}
 
 	var crawler engine.Engine
 	if myOptions.Headless {

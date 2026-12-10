@@ -1,6 +1,7 @@
 package parameters
 
 import (
+	"encoding/json"
 	"mime"
 	"net/url"
 	"regexp"
@@ -193,7 +194,9 @@ func Find(link string, body string, contentType string) []string {
 		all = append(all, queryKeys(m[1])...)
 	}
 
-	if !isJavaScript(contentType) {
+	// Markup rules are for HTML; JS and JSON responses (including the page a
+	// headless browser renders around JSON) only produce noise from them.
+	if !isJavaScript(contentType) && !isJSON(contentType) {
 		for _, e := range htmlExtractors {
 			all = e.run(body, all)
 		}
@@ -272,6 +275,14 @@ func isJavaScript(contentType string) bool {
 	return strings.Contains(mt, "javascript") || strings.Contains(mt, "ecmascript")
 }
 
+func isJSON(contentType string) bool {
+	mt, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		mt = strings.ToLower(strings.TrimSpace(contentType))
+	}
+	return mt == "application/json" || strings.HasSuffix(mt, "+json")
+}
+
 func QueryStringKey(link string) []string {
 	var result []string
 	linkParsed, err := url.Parse(link)
@@ -282,4 +293,34 @@ func QueryStringKey(link string) []string {
 		result = append(result, k)
 	}
 	return result
+}
+
+// BodyKeys returns the parameter names in a request body: every key of a
+// JSON document (nested ones included) or of a form-encoded body.
+func BodyKeys(body string) []string {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return nil
+	}
+	var doc any
+	if (body[0] == '{' || body[0] == '[') && json.Unmarshal([]byte(body), &doc) == nil {
+		var keys []string
+		var walk func(any)
+		walk = func(v any) {
+			switch t := v.(type) {
+			case map[string]any:
+				for k, child := range t {
+					keys = append(keys, k)
+					walk(child)
+				}
+			case []any:
+				for _, child := range t {
+					walk(child)
+				}
+			}
+		}
+		walk(doc)
+		return keys
+	}
+	return queryKeys(body)
 }

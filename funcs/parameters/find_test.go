@@ -1,6 +1,7 @@
 package parameters
 
 import (
+	"sort"
 	"strings"
 	"testing"
 )
@@ -86,5 +87,33 @@ func TestNestedObjectsEveryOccurrence(t *testing.T) {
 func TestQueryKeys(t *testing.T) {
 	if got := strings.Join(queryKeys("a=1&amp;b=2&c&=x"), ","); got != "a,b,c" {
 		t.Fatalf("queryKeys = %q", got)
+	}
+}
+
+func TestBodyKeys(t *testing.T) {
+	cases := map[string]string{
+		`{"user":{"email":"a","roles":[{"roleId":1}]},"page":2}`: "email,page,roleId,roles,user",
+		`username=bob&password=x&remember`:                       "password,remember,username",
+		``:                                                       "",
+		`[{"itemId":1},{"qty":2}]`:                               "itemId,qty",
+	}
+	for body, want := range cases {
+		keys := BodyKeys(body)
+		sort.Strings(keys)
+		if got := strings.Join(keys, ","); got != want {
+			t.Errorf("BodyKeys(%q) = %q, want %q", body, got, want)
+		}
+	}
+}
+
+func TestFindJSONSkipsMarkupRules(t *testing.T) {
+	// What Chrome renders around a JSON response in headless mode.
+	body := `<html><head><meta name="color-scheme" content="light dark"></head><body><pre>{"orderId":1}</pre><div class="json-formatter-container"></div></body></html>`
+	got := set(Find("https://x.test/api", body, "application/json; charset=utf-8"))
+	if got["color-scheme"] || got["json-formatter-container"] {
+		t.Errorf("markup noise from JSON response: %v", got)
+	}
+	if !got["orderId"] {
+		t.Errorf("JSON key missing: %v", got)
 	}
 }

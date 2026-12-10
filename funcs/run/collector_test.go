@@ -83,3 +83,20 @@ func TestDoOfflineOrigin(t *testing.T) {
 		t.Fatalf("params = %s", got)
 	}
 }
+
+func TestCollectorJSONLines(t *testing.T) {
+	options := &opt.Options{JSONOutput: true, ReportSusParams: true, OutputSortOrder: "alpha", ExportFormat: "txt"}
+	var stdout bytes.Buffer
+	c := NewCollector(options, &stdout)
+	c.Add(utils.Parameter{Name: "redirect_url", IsSus: true, SusType: "JS_NAVIGATION"})
+	c.Add(utils.Parameter{Name: "page"})
+	c.Finish()
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+	var p utils.Parameter
+	if err := json.Unmarshal([]byte(lines[0]), &p); err != nil || p.Name != "redirect_url" || p.SusType != "JS_NAVIGATION" {
+		t.Fatalf("line %q -> %+v (%v)", lines[0], p, err)
+	}
+}

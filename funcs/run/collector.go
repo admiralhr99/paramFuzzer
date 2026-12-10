@@ -2,6 +2,7 @@ package run
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -59,6 +60,10 @@ func (c *Collector) Add(p utils.Parameter) {
 }
 
 func (c *Collector) format(p utils.Parameter) string {
+	if c.options.JSONOutput {
+		b, _ := json.Marshal(p)
+		return string(b)
+	}
 	if c.options.SilentMode {
 		if p.IsSus {
 			return fmt.Sprintf("%s [%s]", p.Name, p.SusType)

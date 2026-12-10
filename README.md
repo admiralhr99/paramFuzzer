@@ -1,6 +1,6 @@
 # 🔍 ParamFuzzer
 
-[![Go Version](https://img.shields.io/badge/go-1.21+-blue.svg)](https://golang.org)
+[![Go Version](https://img.shields.io/badge/go-1.27+-blue.svg)](https://golang.org)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![GitHub Release](https://img.shields.io/github/release/admiralhr99/paramFuzzer.svg)](https://github.com/admiralhr99/paramFuzzer/releases)
 [![GitHub Stars](https://img.shields.io/github/stars/admiralhr99/paramFuzzer.svg)](https://github.com/admiralhr99/paramFuzzer/stargazers)
@@ -12,7 +12,7 @@ A **powerful**, **fast**, and **intelligent** parameter discovery tool for web a
 - **🌐 Multi-Protocol Support**: Full HTTP/1.1 and HTTP/2 compatibility
 - **🧠 Intelligent Parameter Extraction**: Advanced regex engines + GAP.py integration
 - **🔥 Real-time Console Output**: See parameters as they're discovered
-- **🕷️ Advanced Crawling**: Integration with Katana crawler for deep discovery
+- **🕷️ Advanced Crawling**: Katana v1.9 integration: parameters from pages, parsed forms, submitted request bodies and (headless) XHR requests
 - **🎯 Suspicious Parameter Detection**: Automatically identifies potential vulnerability sinks
 - **⚡ Headless Browser Support**: JavaScript-heavy applications with Chrome integration
 - **🧹 Smart Filtering**: Strict ASCII rules with intelligent false-positive removal
@@ -36,6 +36,7 @@ go build -o paramfuzzer .
 ```bash
 go install github.com/admiralhr99/paramFuzzer@latest
 ```
+Requires Go 1.27+ (with an older Go, `GOTOOLCHAIN=auto` downloads it automatically).
 
 ## 🛠️ Usage
 
@@ -71,6 +72,15 @@ paramfuzzer -u https://example.com --sus
 
 # Custom headers and crawl duration
 paramfuzzer -u https://example.com -H "Authorization: Bearer token" -ct 120
+
+# Headless crawl: also captures parameters of XHR/fetch requests the page sends
+paramfuzzer -u https://app.example.com -c -hl -d 3
+
+# Crawl scope and rate
+paramfuzzer -u https://example.com -c -fs fqdn -cs '/api/' -cos 'logout' -rl 20
+
+# JSON lines on stdout
+paramfuzzer -u https://example.com --sus -j | jq -r 'select(.is_suspicious) | .name'
 ```
 
 ### Real-world Examples
@@ -124,6 +134,10 @@ CONFIGURATIONS:
    -X, -method string      HTTP method (default: GET)
    -b, -body string        POST data
    -x, -proxy string       Proxy URL (HTTP/SOCKS5)
+   -rl, -rate-limit int    Crawl: maximum requests per second (default: 150)
+   -fs, -field-scope       Crawl: scope field rdn, fqdn or dn (default: rdn)
+   -cs, -crawl-scope       Crawl: in-scope URL regex (repeatable)
+   -cos, -crawl-out-scope  Crawl: out-of-scope URL regex (repeatable)
 
 OUTPUT:
    -o, -output string      Save to file (default: console output)
@@ -131,6 +145,7 @@ OUTPUT:
    --silent               Clean output without banner
    --sus                  Detect suspicious parameters
    --include-origin       Include parameter origin in output
+   -j, -json              Print parameters to stdout as JSON lines
 
 FILTERING:
    -xl, -max-length int    Maximum parameter length (default: 30)

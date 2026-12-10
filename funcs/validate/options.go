@@ -55,6 +55,14 @@ func Options(options *opt.Options) error {
 			return errorutil.New("the proxy URL (-proxy) is invalid")
 		}
 	}
+	if options.CrawlMode && options.RateLimit <= 0 {
+		return errorutil.New("the crawl rate limit (-rate-limit) must be greater than 0")
+	}
+	switch strings.ToLower(options.FieldScope) {
+	case "rdn", "fqdn", "dn":
+	default:
+		return errorutil.New("unsupported field scope (-field-scope): use rdn, fqdn or dn")
+	}
 	switch strings.ToLower(options.ExportFormat) {
 	case "txt", "csv", "json":
 	default:

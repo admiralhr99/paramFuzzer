@@ -42,6 +42,10 @@ func ReadFlags() *goflags.FlagSet {
 		flagSet.BoolVarP(&myOptions.CrawlMode, "crawl", "c", false, "Crawl pages to extract their parameters"),
 		flagSet.IntVarP(&myOptions.MaxDepth, "depth", "d", 2, "maximum depth to crawl"),
 		flagSet.DurationVarP(&myOptions.CrawlDuration, "crawl-duration", "ct", 0, "maximum duration to crawl the target"),
+		flagSet.IntVarP(&myOptions.RateLimit, "rate-limit", "rl", 150, "crawl: maximum requests to send per second"),
+		flagSet.StringVarP(&myOptions.FieldScope, "field-scope", "fs", "rdn", "crawl: scope field (rdn, fqdn, dn)"),
+		flagSet.StringSliceVarP(&myOptions.CrawlScope, "crawl-scope", "cs", nil, "crawl: in-scope URL regex (repeatable)", goflags.StringSliceOptions),
+		flagSet.StringSliceVarP(&myOptions.CrawlOutScope, "crawl-out-scope", "cos", nil, "crawl: out-of-scope URL regex (repeatable)", goflags.StringSliceOptions),
 		flagSet.BoolVarP(&myOptions.Headless, "headless", "hl", false, "Discover parameters with headless browser (with -c: headless crawling)"),
 		flagSet.VarP(&myOptions.CustomHeaders, "header", "H", "Header `\"Name: Value\"`, separated by colon. Multiple -H flags are accepted."),
 		flagSet.StringVarP(&myOptions.RequestHttpMethod, "method", "X", "GET", "HTTP method to use"),
@@ -58,6 +62,7 @@ func ReadFlags() *goflags.FlagSet {
 		flagSet.StringVar(&myOptions.OutputSortOrder, "sort", "alpha", "Sort parameters in the output file: alpha, length, sus or none"),
 		flagSet.StringVar(&myOptions.ExportFormat, "format", "txt", "Output format: txt, csv, or json"),
 		flagSet.BoolVar(&myOptions.IncludeOrigin, "include-origin", false, "Include parameter origin in output"),
+		flagSet.BoolVarP(&myOptions.JSONOutput, "json", "j", false, "Print parameters to stdout as JSON lines"),
 	)
 
 	err := flagSet.Parse()
