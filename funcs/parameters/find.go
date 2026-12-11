@@ -61,8 +61,13 @@ var commonExtractors = []extractor{
 	exSplit(`(let|const)\s*\{\s*([\w\s,]+)\s*\}\s*=`, 2),
 	// Array destructuring
 	exSplit(`(let|const|var)\s*\[\s*([\w\s,]+)\s*\]\s*=`, 2),
-	// JSON and object keys
+	// JSON and object keys (quoted)
 	ex(`["']([\w\-]+)["']\s*?:`, 1),
+	// Unquoted object-literal keys, including minified `{a:1,b:2}` and keys of
+	// objects passed straight to a call: `save({ProductId:m,BasketId:t})`.
+	// Every key is preceded by `{` or `,`, which also keeps CSS `;prop:` and
+	// ternaries `x?y:z` from matching.
+	ex(`[{,]\s*([A-Za-z_][\w\-]*)\s*:`, 1),
 	// Unquoted object property at the start of the body
 	ex(`^\s*([\w\-]+)\s*:\s*`, 1),
 	// Object properties in multi-line objects

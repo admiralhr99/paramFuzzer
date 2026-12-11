@@ -19,7 +19,7 @@ import (
 var myOptions = &opt.Options{}
 
 const (
-	VERSION = "2.3.1"
+	VERSION = "2.3.2"
 )
 
 func ReadFlags() *goflags.FlagSet {
@@ -63,6 +63,7 @@ func ReadFlags() *goflags.FlagSet {
 		flagSet.StringVar(&myOptions.ExportFormat, "format", "txt", "Output format: txt, csv, or json"),
 		flagSet.BoolVar(&myOptions.IncludeOrigin, "include-origin", false, "Include parameter origin in output"),
 		flagSet.BoolVarP(&myOptions.JSONOutput, "json", "j", false, "Print parameters to stdout as JSON lines"),
+		flagSet.BoolVar(&myOptions.Version, "version", false, "Show version and exit"),
 	)
 
 	err := flagSet.Parse()
@@ -73,6 +74,10 @@ func ReadFlags() *goflags.FlagSet {
 
 func main() {
 	_ = ReadFlags()
+	if myOptions.Version {
+		gologger.Info().Msgf("paramFuzzer %s", VERSION)
+		return
+	}
 	if myOptions.SilentMode {
 		gologger.DefaultLogger.SetMaxLevel(levels.LevelError)
 	}

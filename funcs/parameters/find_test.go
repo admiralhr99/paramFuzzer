@@ -132,3 +132,19 @@ func TestFindUnwrapsBrowserViewer(t *testing.T) {
 		}
 	}
 }
+
+func TestUnquotedObjectKeysMinified(t *testing.T) {
+	// Real minified SPA patterns: object literals passed to a call.
+	body := `this.save({ProductId:m,BasketId:t,quantity:u});http.post(` + "`" + `/rest/basket/${t}/checkout` + "`" + `,{couponData:i,orderDetails:o});register({UserId:x,answer:a})`
+	got := set(Find("https://x.test/main.js", body, "application/javascript"))
+	for _, want := range []string{"ProductId", "BasketId", "quantity", "couponData", "orderDetails", "UserId", "answer"} {
+		if !got[want] {
+			t.Errorf("missed unquoted object key %q", want)
+		}
+	}
+	// A ternary must not produce the else-branch identifier as a key.
+	tern := set(Find("", `var x = cond?alpha:beta;`, "application/javascript"))
+	if tern["beta"] {
+		t.Error("ternary else-branch wrongly extracted as a key")
+	}
+}

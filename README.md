@@ -13,6 +13,7 @@ A **powerful**, **fast**, and **intelligent** parameter discovery tool for web a
 - **🧠 Intelligent Parameter Extraction**: Advanced regex engines + GAP.py integration
 - **🔥 Real-time Console Output**: See parameters as they're discovered
 - **🕷️ Advanced Crawling**: Katana v1.9 integration: parameters from pages, parsed forms, submitted request bodies and (headless) XHR requests
+- **🔑 Minified-JS aware**: extracts unquoted object-literal keys from bundles and calls (`save({ProductId:x,BasketId:y})`), not just quoted keys
 - **🎯 Suspicious Parameter Detection**: Automatically identifies potential vulnerability sinks
 - **⚡ Headless Browser Support**: JavaScript-heavy applications with Chrome integration
 - **🧹 Smart Filtering**: Strict ASCII rules with intelligent false-positive removal
@@ -146,6 +147,7 @@ OUTPUT:
    --sus                  Detect suspicious parameters
    --include-origin       Include parameter origin in output
    -j, -json              Print parameters to stdout as JSON lines
+   -version               Show version and exit
 
 FILTERING:
    -xl, -max-length int    Maximum parameter length (default: 30)
