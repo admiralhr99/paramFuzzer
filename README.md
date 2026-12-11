@@ -37,7 +37,7 @@ go build -o paramfuzzer .
 ```bash
 go install github.com/admiralhr99/paramFuzzer@latest
 ```
-Requires Go 1.27+ (with an older Go, `GOTOOLCHAIN=auto` downloads it automatically).
+Requires Go 1.27.5+ (with an older Go, `GOTOOLCHAIN=auto` downloads it automatically).
 
 ## 🛠️ Usage
 
