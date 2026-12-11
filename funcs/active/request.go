@@ -3,6 +3,7 @@ package active
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -142,9 +143,15 @@ var (
 	// the signal handler while workers may still be starting the browser.
 	browserMu     sync.Mutex
 	browserCtx    context.Context
-	browserCancel context.CancelFunc
-	browserUA     string // the browser's own user agent minus "Headless"
+	browserCancel func() // closes Chrome and waits for it to exit
+	browserClosed bool   // Shutdown has run: don't start a browser
+	// browserStarting is closed once the first chromedp.Run (launching
+	// Chrome) has returned.
+	browserStarting chan struct{}
+	browserUA       string // the browser's own user agent minus "Headless"
 )
+
+var errShuttingDown = errors.New("shutting down")
 
 // startBrowser launches one headless Chrome that every HeadlessBrowser call
 // reuses (one tab per URL) instead of starting a browser per URL.
@@ -167,37 +174,77 @@ func startBrowser(myOptions *opt.Options) error {
 		options = append(options, chromedp.Flag("proxy-server", myOptions.ProxyUrl))
 	}
 
+	browserMu.Lock()
+	if browserClosed {
+		browserMu.Unlock()
+		return errShuttingDown
+	}
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), options...)
 	// chromedp logs CDP events it can't decode (newer Chrome versions add enum
 	// values) straight to stderr; that's noise, keep it at debug level.
 	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithErrorf(func(format string, args ...interface{}) {
 		gologger.Debug().Msgf(format, args...)
 	}))
-	var ua string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`navigator.userAgent`, &ua)); err != nil {
+	browserCtx = ctx
+	// Registered before Chrome is launched, so a Shutdown (Ctrl+C) that
+	// arrives while it is still starting stops it too. chromedp.Cancel waits
+	// for the browser process to exit; plain context cancellation doesn't,
+	// and the process exits right after Shutdown, which left Chrome running.
+	browserCancel = func() {
+		_ = chromedp.Cancel(ctx)
 		cancel()
 		allocCancel()
+	}
+	starting := make(chan struct{})
+	browserStarting = starting
+	browserMu.Unlock()
+
+	var ua string
+	err := chromedp.Run(ctx, chromedp.Evaluate(`navigator.userAgent`, &ua))
+	close(starting)
+	if err != nil {
+		releaseBrowser()
 		return err
 	}
 	browserMu.Lock()
-	defer browserMu.Unlock()
-	browserCtx = ctx
 	browserUA = strings.Replace(ua, "HeadlessChrome", "Chrome", 1)
-	browserCancel = func() {
-		cancel()
-		allocCancel()
-	}
+	browserMu.Unlock()
 	return nil
 }
 
-// Shutdown closes the shared headless browser, if one was started.
+// releaseBrowser closes the browser, if one is running or starting, and
+// waits for Chrome to exit.
+func releaseBrowser() {
+	browserMu.Lock()
+	stop := browserCancel
+	browserCancel = nil
+	browserMu.Unlock()
+	if stop != nil {
+		stop() // outside the lock: it waits for Chrome
+	}
+}
+
+// maxStartupWait bounds how long Shutdown waits for a browser that is
+// still launching.
+const maxStartupWait = 10 * time.Second
+
+// Shutdown closes the shared headless browser, also one that is still
+// starting, and keeps a new one from being started. A launch in progress is
+// allowed to finish first (normally well under a second): chromedp.Cancel
+// isn't safe to call while the first chromedp.Run is still setting the
+// browser up.
 func Shutdown() {
 	browserMu.Lock()
-	defer browserMu.Unlock()
-	if browserCancel != nil {
-		browserCancel()
-		browserCancel = nil
+	browserClosed = true
+	starting := browserStarting
+	browserMu.Unlock()
+	if starting != nil {
+		select {
+		case <-starting:
+		case <-time.After(maxStartupWait):
+		}
 	}
+	releaseBrowser()
 }
 
 // Headers the browser sets for every request itself; never overridden.
@@ -277,8 +324,13 @@ func (h headerRule) headersFor(e *fetch.EventRequestPaused) []*fetch.HeaderEntry
 
 func HeadlessBrowser(link string, myOptions *opt.Options) string {
 	browserOnce.Do(func() {
-		if browserErr = startBrowser(myOptions); browserErr != nil {
-			gologger.Error().Msgf("Could not start headless Chrome: %s", browserErr)
+		if browserErr = startBrowser(myOptions); browserErr != nil && !errors.Is(browserErr, errShuttingDown) {
+			browserMu.Lock()
+			closed := browserClosed
+			browserMu.Unlock()
+			if !closed { // a failure caused by Ctrl+C isn't worth reporting
+				gologger.Error().Msgf("Could not start headless Chrome: %s", browserErr)
+			}
 		}
 	})
 	if browserErr != nil {

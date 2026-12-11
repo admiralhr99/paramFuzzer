@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/signal"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/admiralhr99/paramFuzzer/v2/funcs/active"
@@ -19,7 +20,7 @@ import (
 var myOptions = &opt.Options{}
 
 const (
-	VERSION = "2.4.1"
+	VERSION = "2.4.2"
 )
 
 func ReadFlags() *goflags.FlagSet {
@@ -102,6 +103,7 @@ func main() {
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-sigs
+		interrupted.Store(true)
 		gologger.Warning().Msg("Interrupted, saving results collected so far")
 		finish(collector)
 		os.Exit(130)
@@ -116,7 +118,14 @@ func main() {
 
 	signal.Stop(sigs)
 	finish(collector)
+	// Workers return quickly once Ctrl+C closes the browser, so main can get
+	// here before the handler's os.Exit(130): exit with the same status.
+	if interrupted.Load() {
+		os.Exit(130)
+	}
 }
+
+var interrupted atomic.Bool
 
 var finishOnce sync.Once
 
