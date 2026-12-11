@@ -3,7 +3,7 @@ package utils
 import (
 	"fmt"
 
-	"github.com/admiralhr99/paramFuzzer/funcs/opt"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
 	"github.com/projectdiscovery/gologger"
 )
 

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/admiralhr99/paramFuzzer/funcs/opt"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
 	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"
 )

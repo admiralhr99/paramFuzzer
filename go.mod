@@ -1,4 +1,4 @@
-module github.com/admiralhr99/paramFuzzer
+module github.com/admiralhr99/paramFuzzer/v2
 
 go 1.27.5
 

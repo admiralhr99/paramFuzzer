@@ -6,11 +6,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/admiralhr99/paramFuzzer/funcs/active"
-	"github.com/admiralhr99/paramFuzzer/funcs/opt"
-	"github.com/admiralhr99/paramFuzzer/funcs/parameters"
-	"github.com/admiralhr99/paramFuzzer/funcs/utils"
-	"github.com/admiralhr99/paramFuzzer/funcs/validate"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/active"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/parameters"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/utils"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/validate"
 )
 
 var contentTypeRe = regexp.MustCompile(`(?i)content-type\s*:\s*([\w\-/+.]+)`)

@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/admiralhr99/paramFuzzer/funcs/opt"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
 	errorutil "github.com/projectdiscovery/utils/errors"
 )
 

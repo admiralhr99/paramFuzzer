@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/admiralhr99/paramFuzzer/funcs/opt"
-	"github.com/admiralhr99/paramFuzzer/funcs/validate"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/validate"
 	"github.com/projectdiscovery/gologger"
 )
 

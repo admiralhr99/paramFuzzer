@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/admiralhr99/paramFuzzer/funcs/opt"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/fetch"

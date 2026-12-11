@@ -5,9 +5,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/admiralhr99/paramFuzzer/funcs/opt"
-	"github.com/admiralhr99/paramFuzzer/funcs/parameters"
-	"github.com/admiralhr99/paramFuzzer/funcs/utils"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/parameters"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/utils"
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/katana/pkg/engine"
 	"github.com/projectdiscovery/katana/pkg/engine/hybrid"

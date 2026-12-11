@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/admiralhr99/paramFuzzer/funcs/opt"
+	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
 )
 
 // RawRequest is an HTTP request read from a file (e.g. saved from Burp).
