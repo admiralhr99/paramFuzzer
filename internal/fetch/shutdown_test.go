@@ -1,4 +1,4 @@
-package active
+package fetch
 
 import (
 	"errors"
@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/config"
 )
 
 func chromeProcesses(t *testing.T) int {
@@ -40,7 +40,7 @@ func TestShutdownStopsStartingBrowser(t *testing.T) {
 		browserMu.Unlock()
 
 		done := make(chan error, 1)
-		go func() { done <- startBrowser(&opt.Options{}) }()
+		go func() { done <- startBrowser(&config.Options{}) }()
 		time.Sleep(delay)
 		Shutdown()
 		select {
@@ -62,7 +62,7 @@ func TestShutdownStopsStartingBrowser(t *testing.T) {
 			out, _ := exec.Command("sh", "-c", "pgrep -af chromedp-runner | cut -c1-160").Output()
 			t.Fatalf("delay %s: Chrome left running:\n%s", delay, out)
 		}
-		if err := startBrowser(&opt.Options{}); !errors.Is(err, errShuttingDown) {
+		if err := startBrowser(&config.Options{}); !errors.Is(err, errShuttingDown) {
 			t.Fatalf("delay %s: start after Shutdown = %v, want errShuttingDown", delay, err)
 		}
 	}

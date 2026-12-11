@@ -1,15 +1,15 @@
-package validate
+package config
 
 import (
 	"net/url"
 	"os"
 	"strings"
 
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
 	errorutil "github.com/projectdiscovery/utils/errors"
 )
 
-func Options(options *opt.Options) error {
+// Validate checks the parsed flags for missing input and invalid combinations.
+func Validate(options *Options) error {
 	info, err := os.Stdin.Stat()
 	stdinHasData := err == nil && (info.Mode()&os.ModeCharDevice) == 0
 

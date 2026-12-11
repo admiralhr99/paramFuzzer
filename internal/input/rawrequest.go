@@ -1,4 +1,4 @@
-package utils
+package input
 
 import (
 	"errors"
@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/config"
 )
 
 // RawRequest is an HTTP request read from a file (e.g. saved from Burp).
@@ -131,7 +131,7 @@ func ParseRawRequest(data []byte, scheme string) (*RawRequest, error) {
 // ParseHttpRequest loads options.InputHttpRequest and copies its method, URL,
 // headers and body into options. Headers given with -H are kept after the
 // file's headers so they take precedence.
-func ParseHttpRequest(options *opt.Options) error {
+func ParseHttpRequest(options *config.Options) error {
 	data, err := os.ReadFile(options.InputHttpRequest)
 	if err != nil {
 		return err

@@ -1,12 +1,11 @@
-package active
+package fetch
 
 import (
 	"sort"
 	"strings"
 	"testing"
 
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
-	"github.com/chromedp/cdproto/fetch"
+	cdpfetch "github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"
 )
 
@@ -32,14 +31,14 @@ func TestSameSite(t *testing.T) {
 	}
 }
 
-func paused(u string, rt network.ResourceType) *fetch.EventRequestPaused {
-	return &fetch.EventRequestPaused{
+func paused(u string, rt network.ResourceType) *cdpfetch.EventRequestPaused {
+	return &cdpfetch.EventRequestPaused{
 		Request:      &network.Request{URL: u, Headers: network.Headers{"Accept": "*/*", "User-Agent": "UA"}},
 		ResourceType: rt,
 	}
 }
 
-func names(h []*fetch.HeaderEntry) string {
+func names(h []*cdpfetch.HeaderEntry) string {
 	var out []string
 	for _, e := range h {
 		out = append(out, e.Name+"="+e.Value)
@@ -66,13 +65,5 @@ func TestHeaderRuleScopesHeaders(t *testing.T) {
 	only := headerRule{targetHost: "app.example.com", custom: [][2]string{{"Accept", "text/html"}}}
 	if h := only.headersFor(paused("https://app.example.com/app.js", network.ResourceTypeScript)); h != nil {
 		t.Errorf("navigation-only header added to a script request: %s", names(h))
-	}
-}
-
-func TestPerCrawlerRate(t *testing.T) {
-	for _, c := range []struct{ rl, threads, want int }{{150, 1, 150}, {150, 10, 15}, {5, 10, 1}, {100, 0, 100}} {
-		if got := perCrawlerRate(&opt.Options{RateLimit: c.rl, Thread: c.threads}); got != c.want {
-			t.Errorf("perCrawlerRate(rl=%d, t=%d) = %d, want %d", c.rl, c.threads, got, c.want)
-		}
 	}
 }

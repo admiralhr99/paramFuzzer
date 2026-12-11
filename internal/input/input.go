@@ -1,4 +1,4 @@
-package utils
+package input
 
 import (
 	"bufio"
@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/validate"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/config"
+
 	"github.com/projectdiscovery/gologger"
 )
 
@@ -37,7 +37,7 @@ func StdinHasData() bool {
 	return err == nil && (info.Mode()&os.ModeCharDevice) == 0
 }
 
-func GetInput(options *opt.Options) chan Input {
+func GetInput(options *config.Options) chan Input {
 	stdinHasData := StdinHasData()
 	channel := make(chan Input, ChannelBufferSize)
 
@@ -64,7 +64,7 @@ func GetInput(options *opt.Options) chan Input {
 func processInput(input string, channel chan<- Input) {
 	input = strings.TrimSpace(input)
 
-	if validate.IsUrl(input) {
+	if IsUrl(input) {
 		gologger.Info().Msgf("Processing URL: %s", input)
 		channel <- Input{URL: input}
 		return
@@ -179,21 +179,21 @@ func processDirectory(directory string, channel chan<- Input) {
 // processLine returns the URL to scan, or "" when the line should be skipped.
 func processLine(line string) string {
 	line = strings.TrimSpace(line)
-	if !validate.IsUrl(line) {
+	if !IsUrl(line) {
 		return ""
 	}
-	if filtered := validate.Clear([]string{line}); len(filtered) > 0 {
+	if filtered := Clear([]string{line}); len(filtered) > 0 {
 		return filtered[0]
 	}
 	return ""
 }
 
 // GetInputEstimate returns estimated count for progress (optional)
-func GetInputEstimate(options *opt.Options) int {
+func GetInputEstimate(options *config.Options) int {
 	if options.RawRequestURL != "" {
 		return 1
 	}
-	if options.InputUrls != "" && validate.IsUrl(strings.TrimSpace(options.InputUrls)) {
+	if options.InputUrls != "" && IsUrl(strings.TrimSpace(options.InputUrls)) {
 		return 1
 	}
 	return -1

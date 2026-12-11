@@ -7,20 +7,21 @@ import (
 	"sync/atomic"
 	"syscall"
 
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/active"
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/run"
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/utils"
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/validate"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/config"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/fetch"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/input"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/output"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/runner"
+
 	"github.com/projectdiscovery/goflags"
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/gologger/levels"
 )
 
-var myOptions = &opt.Options{}
+var myOptions = &config.Options{}
 
 const (
-	VERSION = "2.4.2"
+	VERSION = "2.4.3"
 )
 
 func ReadFlags() *goflags.FlagSet {
@@ -68,7 +69,7 @@ func ReadFlags() *goflags.FlagSet {
 	)
 
 	err := flagSet.Parse()
-	utils.CheckError(err)
+	output.CheckError(err)
 
 	return flagSet
 }
@@ -89,14 +90,14 @@ func main() {
 
 	// Parse -r first: the method/body it carries take part in validation.
 	if myOptions.InputHttpRequest != "" {
-		utils.CheckError(utils.ParseHttpRequest(myOptions))
+		output.CheckError(input.ParseHttpRequest(myOptions))
 	}
-	utils.CheckError(validate.Options(myOptions))
+	output.CheckError(config.Validate(myOptions))
 
-	channel := utils.GetInput(myOptions)
-	utils.ShowBanner(VERSION, utils.GetInputEstimate(myOptions), myOptions)
+	channel := input.GetInput(myOptions)
+	output.ShowBanner(VERSION, input.GetInputEstimate(myOptions), myOptions)
 
-	collector := run.NewCollector(myOptions, os.Stdout)
+	collector := runner.NewCollector(myOptions, os.Stdout)
 
 	// Ctrl+C: keep what was found so far instead of losing it.
 	sigs := make(chan os.Signal, 1)
@@ -112,7 +113,7 @@ func main() {
 	var wg sync.WaitGroup
 	for i := 0; i < myOptions.Thread; i++ {
 		wg.Add(1)
-		go run.Start(channel, myOptions, collector, &wg)
+		go runner.Start(channel, myOptions, collector, &wg)
 	}
 	wg.Wait()
 
@@ -129,12 +130,12 @@ var interrupted atomic.Bool
 
 var finishOnce sync.Once
 
-func finish(collector *run.Collector) {
+func finish(collector *runner.Collector) {
 	finishOnce.Do(func() {
-		active.Shutdown()
+		fetch.Shutdown()
 		unique, err := collector.Finish()
-		utils.CheckError(err)
-		utils.FinalMessage(myOptions, unique)
+		output.CheckError(err)
+		output.FinalMessage(myOptions, unique)
 	})
 }
 

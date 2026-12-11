@@ -262,9 +262,21 @@ go mod download
 go build .
 ```
 
+### Project Layout
+```
+main.go               flags and wiring (at the root, so `go install .../paramFuzzer/v2@latest` works)
+internal/config       options and their validation
+internal/input        URLs, stdin, offline directories, raw (-r) requests
+internal/fetch        plain HTTP requests (http.go) and headless Chrome (headless.go)
+internal/crawl        katana crawling
+internal/parameters   parameter extraction, cleaning, --sus classes
+internal/runner       workers and the result collector
+internal/output       console messages and file export
+```
+
 ### Adding New Extractors
-1. Add regex patterns to `funcs/parameters/find.go`
-2. Update tests in `funcs/parameters/find_test.go`
+1. Add regex patterns to `internal/parameters/find.go`
+2. Update tests in `internal/parameters/find_test.go`
 3. Submit a pull request
 
 ## 📚 Documentation

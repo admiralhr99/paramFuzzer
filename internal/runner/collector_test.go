@@ -1,4 +1,4 @@
-package run
+package runner
 
 import (
 	"bytes"
@@ -10,13 +10,15 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/utils"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/config"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/input"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/output"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/parameters"
 )
 
 func TestCollectorConcurrentExport(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "params.json")
-	options := &opt.Options{OutputFile: out, ExportFormat: "json", OutputSortOrder: "alpha", SilentMode: true}
+	options := &config.Options{OutputFile: out, ExportFormat: "json", OutputSortOrder: "alpha", SilentMode: true}
 	var stdout bytes.Buffer
 	c := NewCollector(options, &stdout)
 
@@ -26,7 +28,7 @@ func TestCollectorConcurrentExport(t *testing.T) {
 		go func(w int) {
 			defer wg.Done()
 			for i := 0; i < 200; i++ {
-				c.Add(utils.Parameter{Name: fmt.Sprintf("param%d", i%50)})
+				c.Add(output.Parameter{Name: fmt.Sprintf("param%d", i%50)})
 			}
 		}(w)
 	}
@@ -42,7 +44,7 @@ func TestCollectorConcurrentExport(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Fatal("--silent with -o must not print to stdout")
 	}
-	var got []utils.Parameter
+	var got []output.Parameter
 	b, _ := os.ReadFile(out)
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatalf("output is not valid JSON: %v\n%s", err, b)
@@ -51,19 +53,19 @@ func TestCollectorConcurrentExport(t *testing.T) {
 		t.Fatalf("got %d params, first %q", len(got), got[0].Name)
 	}
 	// Finish is idempotent and Add after Finish is ignored.
-	c.Add(utils.Parameter{Name: "late"})
+	c.Add(output.Parameter{Name: "late"})
 	if n2, _ := c.Finish(); n2 != 50 {
 		t.Fatalf("second Finish = %d", n2)
 	}
 }
 
 func TestCollectorOriginAndConsole(t *testing.T) {
-	options := &opt.Options{IncludeOrigin: true, OutputSortOrder: "alpha", ExportFormat: "txt"}
+	options := &config.Options{IncludeOrigin: true, OutputSortOrder: "alpha", ExportFormat: "txt"}
 	var stdout bytes.Buffer
 	c := NewCollector(options, &stdout)
-	c.Add(utils.Parameter{Name: "id", Origin: "https://a.test/"})
-	c.Add(utils.Parameter{Name: "id", Origin: "https://a.test/"})
-	c.Add(utils.Parameter{Name: "id", Origin: "https://b.test/"})
+	c.Add(output.Parameter{Name: "id", Origin: "https://a.test/"})
+	c.Add(output.Parameter{Name: "id", Origin: "https://a.test/"})
+	c.Add(output.Parameter{Name: "id", Origin: "https://b.test/"})
 	if n, _ := c.Finish(); n != 2 {
 		t.Fatalf("with -include-origin each (name, origin) pair is kept once; got %d", n)
 	}
@@ -73,8 +75,8 @@ func TestCollectorOriginAndConsole(t *testing.T) {
 }
 
 func TestDoOfflineOrigin(t *testing.T) {
-	options := &opt.Options{}
-	found := Do(utils.Input{Name: "resp1.txt", Body: "https://t.test/page?token=1\nContent-Type: text/html\n\n<input name=\"email\">"}, options)
+	options := &config.Options{}
+	found := Do(input.Input{Name: "resp1.txt", Body: "https://t.test/page?token=1\nContent-Type: text/html\n\n<input name=\"email\">"}, options)
 	var names []string
 	for _, f := range found {
 		if f.Origin != "https://t.test/page?token=1" {
@@ -89,33 +91,33 @@ func TestDoOfflineOrigin(t *testing.T) {
 }
 
 func TestCollectorJSONLines(t *testing.T) {
-	options := &opt.Options{JSONOutput: true, ReportSusParams: true, OutputSortOrder: "alpha", ExportFormat: "txt"}
+	options := &config.Options{JSONOutput: true, ReportSusParams: true, OutputSortOrder: "alpha", ExportFormat: "txt"}
 	var stdout bytes.Buffer
 	c := NewCollector(options, &stdout)
-	c.Add(utils.Parameter{Name: "redirect_url", IsSus: true, SusType: "JS_NAVIGATION"})
-	c.Add(utils.Parameter{Name: "page"})
+	c.Add(output.Parameter{Name: "redirect_url", IsSus: true, SusType: "JS_NAVIGATION"})
+	c.Add(output.Parameter{Name: "page"})
 	c.Finish()
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
 	if len(lines) != 2 {
 		t.Fatalf("stdout = %q", stdout.String())
 	}
-	var p utils.Parameter
+	var p output.Parameter
 	if err := json.Unmarshal([]byte(lines[0]), &p); err != nil || p.Name != "redirect_url" || p.SusType != "JS_NAVIGATION" {
 		t.Fatalf("line %q -> %+v (%v)", lines[0], p, err)
 	}
 }
 
 func TestLengthOKKeepsTrustedShortNames(t *testing.T) {
-	o := &opt.Options{MinLength: 2, MaxLength: 30}
+	o := &config.Options{MinLength: 2, MaxLength: 30}
 	cases := []struct {
-		f    utils.Found
+		f    parameters.Found
 		want bool
 	}{
-		{utils.Found{Name: "q", Trusted: true}, true},
-		{utils.Found{Name: "e"}, false},
-		{utils.Found{Name: "ab"}, true},
-		{utils.Found{Name: strings.Repeat("x", 31), Trusted: true}, false},
-		{utils.Found{Name: "", Trusted: true}, false},
+		{parameters.Found{Name: "q", Trusted: true}, true},
+		{parameters.Found{Name: "e"}, false},
+		{parameters.Found{Name: "ab"}, true},
+		{parameters.Found{Name: strings.Repeat("x", 31), Trusted: true}, false},
+		{parameters.Found{Name: "", Trusted: true}, false},
 	}
 	for _, c := range cases {
 		if got := lengthOK(c.f, o); got != c.want {

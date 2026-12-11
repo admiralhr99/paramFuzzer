@@ -1,13 +1,15 @@
-package active
+package crawl
 
 import (
 	"errors"
 	"sync"
 	"sync/atomic"
 
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/parameters"
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/utils"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/fetch"
+
+	"github.com/admiralhr99/paramFuzzer/v2/internal/config"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/parameters"
+
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/katana/pkg/engine"
 	"github.com/projectdiscovery/katana/pkg/engine/hybrid"
@@ -47,7 +49,11 @@ func (w *quietWriter) Write(r *output.Result) error {
 // Names from requests and forms are reported as trusted (real parameters).
 func resultParams(r output.Result) ([]string, map[string]bool) {
 	resp := r.Response
-	params, trusted := parameters.Extract(r.Request.URL, resp.Body, resp.Resp.Header.Get("Content-Type"))
+	contentType := ""
+	if resp.Resp != nil { // the caller checks HasResponse(), which covers this; kept for safety
+		contentType = resp.Resp.Header.Get("Content-Type")
+	}
+	params, trusted := parameters.Extract(r.Request.URL, resp.Body, contentType)
 	var seen []string
 	seen = append(seen, parameters.BodyKeys(r.Request.Body)...)
 	for _, form := range resp.Forms {
@@ -70,7 +76,7 @@ func resultParams(r output.Result) ([]string, map[string]bool) {
 
 // perCrawlerRate splits -rate-limit across the -thread workers: each worker
 // runs its own katana crawler, so passing -rl to each would multiply it.
-func perCrawlerRate(o *opt.Options) int {
+func perCrawlerRate(o *config.Options) int {
 	threads := o.Thread
 	if threads < 1 {
 		threads = 1
@@ -83,10 +89,10 @@ func perCrawlerRate(o *opt.Options) int {
 
 // SimpleCrawl crawls link and returns the parameters of every page, each
 // with the page it came from.
-func SimpleCrawl(link string, myOptions *opt.Options) []utils.Found {
+func Run(link string, myOptions *config.Options) []parameters.Found {
 	var (
 		mu        sync.Mutex
-		allParams []utils.Found
+		allParams []parameters.Found
 	)
 	options := &types.Options{
 		MaxDepth:               myOptions.MaxDepth,
@@ -119,7 +125,7 @@ func SimpleCrawl(link string, myOptions *opt.Options) []utils.Found {
 			".ico", ".eot", ".htc", ".swf", ".rtf", ".image", ".rf"},
 		Silent:           true,
 		FieldScope:       myOptions.FieldScope,
-		BodyReadSize:     MaxBodySize,
+		BodyReadSize:     fetch.MaxBodySize,
 		DisableRedirects: false,
 		RateLimit:        perCrawlerRate(myOptions),
 		Strategy:         "depth-first",
@@ -129,7 +135,7 @@ func SimpleCrawl(link string, myOptions *opt.Options) []utils.Found {
 				return
 			}
 			names, trusted := resultParams(result)
-			found := utils.FoundAt(names, result.Request.URL, trusted)
+			found := parameters.FoundAt(names, result.Request.URL, trusted)
 			mu.Lock()
 			allParams = append(allParams, found...)
 			mu.Unlock()

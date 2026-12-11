@@ -1,4 +1,4 @@
-package run
+package runner
 
 import (
 	"regexp"
@@ -6,11 +6,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/active"
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/parameters"
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/utils"
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/validate"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/config"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/crawl"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/fetch"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/input"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/output"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/parameters"
 )
 
 var contentTypeRe = regexp.MustCompile(`(?i)content-type\s*:\s*([\w\-/+.]+)`)
@@ -18,16 +19,16 @@ var contentTypeRe = regexp.MustCompile(`(?i)content-type\s*:\s*([\w\-/+.]+)`)
 // Do extracts parameters from one input, each with its origin: the page it
 // was found on (crawled pages included), or for offline files the URL on the
 // first line or the file name.
-func Do(inp utils.Input, myOptions *opt.Options) []utils.Found {
+func Do(inp input.Input, myOptions *config.Options) []parameters.Found {
 	if inp.URL != "" {
 		if myOptions.CrawlMode {
-			return active.SimpleCrawl(inp.URL, myOptions)
+			return crawl.Run(inp.URL, myOptions)
 		}
 		var body, contentType string
 		if myOptions.Headless {
-			body = active.HeadlessBrowser(inp.URL, myOptions)
+			body = fetch.HeadlessBrowser(inp.URL, myOptions)
 		} else {
-			res, b := active.SendRequest(inp.URL, myOptions)
+			res, b := fetch.SendRequest(inp.URL, myOptions)
 			body = b
 			if res != nil {
 				contentType = res.Header.Get("Content-Type")
@@ -37,14 +38,14 @@ func Do(inp utils.Input, myOptions *opt.Options) []utils.Found {
 			time.Sleep(time.Duration(myOptions.Delay) * time.Second)
 		}
 		names, trusted := parameters.Extract(inp.URL, body, contentType)
-		return utils.FoundAt(names, inp.URL, trusted)
+		return parameters.FoundAt(names, inp.URL, trusted)
 	}
 
 	// Offline file: if its first line is a URL (e.g. a saved request/response
 	// with the URL on top), use it so its query parameters are picked up too.
 	link := inp.Name
 	firstLine, _, _ := strings.Cut(inp.Body, "\n")
-	if firstLine = strings.TrimSpace(firstLine); validate.IsUrl(firstLine) {
+	if firstLine = strings.TrimSpace(firstLine); input.IsUrl(firstLine) {
 		link = firstLine
 	}
 	contentType := "NOT-FOUND"
@@ -52,20 +53,20 @@ func Do(inp utils.Input, myOptions *opt.Options) []utils.Found {
 		contentType = strings.ToLower(m[1])
 	}
 	names, trusted := parameters.Extract(link, inp.Body, contentType)
-	return utils.FoundAt(names, link, trusted)
+	return parameters.FoundAt(names, link, trusted)
 }
 
 // lengthOK applies -max-length, and -min-length except to names seen as real
 // request parameters: ?q= or <input name="s"> must not be dropped just
 // because the default minimum (2) is there to filter minified identifiers.
-func lengthOK(f utils.Found, o *opt.Options) bool {
+func lengthOK(f parameters.Found, o *config.Options) bool {
 	if len(f.Name) > o.MaxLength || len(f.Name) == 0 {
 		return false
 	}
 	return f.Trusted || len(f.Name) >= o.MinLength
 }
 
-func Start(channel <-chan utils.Input, myOptions *opt.Options, collector *Collector, wg *sync.WaitGroup) {
+func Start(channel <-chan input.Input, myOptions *config.Options, collector *Collector, wg *sync.WaitGroup) {
 	defer wg.Done()
 
 	for inp := range channel {
@@ -73,7 +74,7 @@ func Start(channel <-chan utils.Input, myOptions *opt.Options, collector *Collec
 			if !lengthOK(f, myOptions) {
 				continue
 			}
-			param := utils.Parameter{Name: f.Name}
+			param := output.Parameter{Name: f.Name}
 			if myOptions.IncludeOrigin {
 				param.Origin = f.Origin
 			}

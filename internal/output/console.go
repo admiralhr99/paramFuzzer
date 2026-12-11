@@ -1,9 +1,10 @@
-package utils
+package output
 
 import (
 	"fmt"
 
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/config"
+
 	"github.com/projectdiscovery/gologger"
 )
 
@@ -27,7 +28,7 @@ func Unique(strSlice []string) []string {
 	return list
 }
 
-func ShowBanner(version string, inputLength int, myOptions *opt.Options) {
+func ShowBanner(version string, inputLength int, myOptions *config.Options) {
 	if myOptions.SilentMode {
 		return
 	}
@@ -80,7 +81,7 @@ func ShowBanner(version string, inputLength int, myOptions *opt.Options) {
 
 // FinalMessage prints the closing summary. unique is the number of distinct
 // parameters that were collected.
-func FinalMessage(options *opt.Options, unique int) {
+func FinalMessage(options *config.Options, unique int) {
 	if options.SilentMode {
 		return
 	}

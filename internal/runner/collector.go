@@ -1,4 +1,4 @@
-package run
+package runner
 
 import (
 	"bufio"
@@ -8,8 +8,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/opt"
-	"github.com/admiralhr99/paramFuzzer/v2/funcs/utils"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/config"
+	"github.com/admiralhr99/paramFuzzer/v2/internal/output"
+
 	"github.com/projectdiscovery/gologger"
 )
 
@@ -20,14 +21,14 @@ import (
 // (name, origin), so every URL a parameter was seen on is listed.
 type Collector struct {
 	mu       sync.Mutex
-	options  *opt.Options
+	options  *config.Options
 	seen     map[string]struct{}
-	params   []utils.Parameter
+	params   []output.Parameter
 	out      *bufio.Writer
 	finished bool
 }
 
-func NewCollector(options *opt.Options, stdout io.Writer) *Collector {
+func NewCollector(options *config.Options, stdout io.Writer) *Collector {
 	c := &Collector{options: options, seen: make(map[string]struct{})}
 	// With --silent and -o the file is the only output.
 	if !(options.SilentMode && options.OutputFile != "") {
@@ -36,7 +37,7 @@ func NewCollector(options *opt.Options, stdout io.Writer) *Collector {
 	return c
 }
 
-func (c *Collector) Add(p utils.Parameter) {
+func (c *Collector) Add(p output.Parameter) {
 	key := p.Name
 	if c.options.IncludeOrigin {
 		key += "\x00" + p.Origin
@@ -59,7 +60,7 @@ func (c *Collector) Add(p utils.Parameter) {
 	}
 }
 
-func (c *Collector) format(p utils.Parameter) string {
+func (c *Collector) format(p output.Parameter) string {
 	if c.options.JSONOutput {
 		b, _ := json.Marshal(p)
 		return string(b)
@@ -101,17 +102,17 @@ func (c *Collector) Finish() (int, error) {
 	if c.out != nil {
 		c.out.Flush()
 	}
-	params := append([]utils.Parameter(nil), c.params...)
+	params := append([]output.Parameter(nil), c.params...)
 	c.mu.Unlock()
 
-	params = utils.SortParameters(params, c.options.OutputSortOrder)
+	params = output.SortParameters(params, c.options.OutputSortOrder)
 
 	if c.options.OutputFile != "" && len(params) > 0 {
-		if err := utils.ExportParameters(c.options.OutputFile, params, c.options.ExportFormat); err != nil {
+		if err := output.ExportParameters(c.options.OutputFile, params, c.options.ExportFormat); err != nil {
 			return len(params), err
 		}
 		if c.options.ReportSusParams {
-			var sus []utils.Parameter
+			var sus []output.Parameter
 			for _, p := range params {
 				if p.IsSus {
 					sus = append(sus, p)
@@ -120,7 +121,7 @@ func (c *Collector) Finish() (int, error) {
 			if len(sus) > 0 {
 				ext := "." + strings.ToLower(c.options.ExportFormat)
 				name := strings.TrimSuffix(c.options.OutputFile, ext) + "_suspicious" + ext
-				if err := utils.ExportParameters(name, sus, c.options.ExportFormat); err != nil {
+				if err := output.ExportParameters(name, sus, c.options.ExportFormat); err != nil {
 					return len(params), err
 				}
 				if !c.options.SilentMode {
