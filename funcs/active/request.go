@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -12,9 +13,13 @@ import (
 	"time"
 
 	"github.com/admiralhr99/paramFuzzer/funcs/opt"
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 	"github.com/projectdiscovery/gologger"
+	"golang.org/x/net/publicsuffix"
 )
 
 // MaxBodySize caps how much of a response body is read and parsed.
@@ -131,10 +136,14 @@ func SendRequest(link string, myOptions *opt.Options) (*http.Response, string) {
 }
 
 var (
-	browserOnce   sync.Once
+	browserOnce sync.Once
+	browserErr  error
+	// browserMu guards the shared browser state, which Shutdown reads from
+	// the signal handler while workers may still be starting the browser.
+	browserMu     sync.Mutex
 	browserCtx    context.Context
 	browserCancel context.CancelFunc
-	browserErr    error
+	browserUA     string // the browser's own user agent minus "Headless"
 )
 
 // startBrowser launches one headless Chrome that every HeadlessBrowser call
@@ -164,12 +173,16 @@ func startBrowser(myOptions *opt.Options) error {
 	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithErrorf(func(format string, args ...interface{}) {
 		gologger.Debug().Msgf(format, args...)
 	}))
-	if err := chromedp.Run(ctx); err != nil {
+	var ua string
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`navigator.userAgent`, &ua)); err != nil {
 		cancel()
 		allocCancel()
 		return err
 	}
+	browserMu.Lock()
+	defer browserMu.Unlock()
 	browserCtx = ctx
+	browserUA = strings.Replace(ua, "HeadlessChrome", "Chrome", 1)
 	browserCancel = func() {
 		cancel()
 		allocCancel()
@@ -179,9 +192,87 @@ func startBrowser(myOptions *opt.Options) error {
 
 // Shutdown closes the shared headless browser, if one was started.
 func Shutdown() {
+	browserMu.Lock()
+	defer browserMu.Unlock()
 	if browserCancel != nil {
 		browserCancel()
+		browserCancel = nil
 	}
+}
+
+// Headers the browser sets for every request itself; never overridden.
+var browserManagedHeaders = map[string]bool{
+	"host": true, "content-length": true, "accept-encoding": true, "connection": true,
+	"transfer-encoding": true, "keep-alive": true, "proxy-connection": true, "upgrade": true,
+	"user-agent": true, // applied to the whole tab instead
+}
+
+// navigationOnlyHeader reports headers that describe a document load (as
+// copied from a raw request: Accept: text/html, Sec-Fetch-Dest: document...).
+// Sent on a script or image request they make Chrome refuse to load it, so
+// they only go on the top-level navigation.
+func navigationOnlyHeader(name string) bool {
+	switch name {
+	case "accept", "accept-language", "referer", "origin", "upgrade-insecure-requests",
+		"cache-control", "pragma", "priority", "te", "content-type":
+		return true
+	}
+	return strings.HasPrefix(name, "sec-")
+}
+
+// sameSite reports whether two hostnames belong to the same registrable
+// domain (api.example.com and www.example.com do). IPs and single-label
+// hosts (localhost) only match themselves.
+func sameSite(a, b string) bool {
+	a, b = strings.ToLower(strings.TrimSuffix(a, ".")), strings.ToLower(strings.TrimSuffix(b, "."))
+	if a == b {
+		return true
+	}
+	if net.ParseIP(a) != nil || net.ParseIP(b) != nil || !strings.Contains(a, ".") || !strings.Contains(b, ".") {
+		return false
+	}
+	ra, errA := publicsuffix.EffectiveTLDPlusOne(a)
+	rb, errB := publicsuffix.EffectiveTLDPlusOne(b)
+	return errA == nil && errB == nil && ra == rb
+}
+
+// headerRule decides which custom headers a request gets: everything on the
+// top-level navigation to the target, the credential-style ones (Cookie,
+// Authorization, X-...) on other requests to the same site, and nothing on
+// third-party requests, so tokens given with -H or -r never reach CDNs or
+// analytics hosts the page loads.
+type headerRule struct {
+	targetHost string
+	custom     [][2]string // name (canonical), value
+}
+
+func (h headerRule) headersFor(e *fetch.EventRequestPaused) []*fetch.HeaderEntry {
+	u, err := url.Parse(e.Request.URL)
+	if err != nil || !sameSite(u.Hostname(), h.targetHost) {
+		return nil
+	}
+	nav := e.ResourceType == network.ResourceTypeDocument && strings.EqualFold(u.Hostname(), h.targetHost)
+	merged := map[string][2]string{} // lower name -> (name, value)
+	for k, v := range e.Request.Headers {
+		merged[strings.ToLower(k)] = [2]string{k, fmt.Sprint(v)}
+	}
+	added := false
+	for _, kv := range h.custom {
+		lower := strings.ToLower(kv[0])
+		if !nav && navigationOnlyHeader(lower) {
+			continue
+		}
+		merged[lower] = kv
+		added = true
+	}
+	if !added {
+		return nil
+	}
+	out := make([]*fetch.HeaderEntry, 0, len(merged))
+	for _, kv := range merged {
+		out = append(out, &fetch.HeaderEntry{Name: kv[0], Value: kv[1]})
+	}
+	return out
 }
 
 func HeadlessBrowser(link string, myOptions *opt.Options) string {
@@ -193,49 +284,74 @@ func HeadlessBrowser(link string, myOptions *opt.Options) string {
 	if browserErr != nil {
 		return ""
 	}
-
-	headers := map[string]interface{}{}
-	if myOptions.InputHttpRequest == "" {
-		headers = map[string]interface{}{
-			"User-Agent":      userAgent,
-			"Accept":          "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-			"Accept-Language": "en-US,en;q=0.5",
-			"Sec-Fetch-Dest":  "document",
-			"Sec-Fetch-Mode":  "navigate",
-			"Sec-Fetch-Site":  "none",
-			"Sec-Fetch-User":  "?1",
-			"Referer":         link,
-		}
+	browserMu.Lock()
+	parent, ua := browserCtx, browserUA
+	running := browserCancel != nil
+	browserMu.Unlock()
+	if !running {
+		return "" // shutting down
 	}
+
+	target, err := url.Parse(link)
+	if err != nil {
+		gologger.Warning().Msgf("Headless browser: bad URL %s: %s", link, err)
+		return ""
+	}
+	rule := headerRule{targetHost: target.Hostname()}
 	for _, head := range myOptions.CustomHeaders {
 		key, value, err := parseHeader(head)
 		if err != nil {
 			gologger.Warning().Msgf("Skipping invalid header in headless mode: %s", err)
 			continue
 		}
-		switch strings.ToLower(key) {
-		case "host", "accept-encoding", "content-length":
-			// managed by the browser
-		default:
-			headers[key] = value
+		lower := strings.ToLower(key)
+		if lower == "user-agent" {
+			ua = value
+			continue
 		}
+		if browserManagedHeaders[lower] {
+			continue
+		}
+		rule.custom = append(rule.custom, [2]string{key, value})
 	}
 
-	tabCtx, cancelTab := chromedp.NewContext(browserCtx)
+	tabCtx, cancelTab := chromedp.NewContext(parent)
 	defer cancelTab()
 	ctx, cancel := context.WithTimeout(tabCtx, 30*time.Second)
 	defer cancel()
 
+	actions := []chromedp.Action{emulation.SetUserAgentOverride(ua)}
+	if len(rule.custom) > 0 {
+		chromedp.ListenTarget(tabCtx, func(ev interface{}) {
+			e, ok := ev.(*fetch.EventRequestPaused)
+			if !ok {
+				return
+			}
+			go func() {
+				c := chromedp.FromContext(tabCtx)
+				if c == nil || c.Target == nil {
+					return
+				}
+				req := fetch.ContinueRequest(e.RequestID)
+				if hdrs := rule.headersFor(e); hdrs != nil {
+					req = req.WithHeaders(hdrs)
+				}
+				if err := req.Do(cdp.WithExecutor(tabCtx, c.Target)); err != nil {
+					gologger.Debug().Msgf("continuing %s: %s", e.Request.URL, err)
+				}
+			}()
+		})
+		actions = append(actions, fetch.Enable())
+	}
+
 	var htmlContent string
-	err := chromedp.Run(ctx,
-		network.Enable(),
-		network.SetExtraHTTPHeaders(headers),
+	actions = append(actions,
 		chromedp.Navigate(link),
 		chromedp.WaitReady("body", chromedp.ByQuery),
 		chromedp.Sleep(2*time.Second), // let scripts run
 		chromedp.OuterHTML("html", &htmlContent),
 	)
-	if err != nil {
+	if err := chromedp.Run(ctx, actions...); err != nil {
 		gologger.Warning().Msgf("Headless browser failed for %s: %s", link, err)
 		return ""
 	}

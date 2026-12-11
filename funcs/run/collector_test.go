@@ -104,3 +104,22 @@ func TestCollectorJSONLines(t *testing.T) {
 		t.Fatalf("line %q -> %+v (%v)", lines[0], p, err)
 	}
 }
+
+func TestLengthOKKeepsTrustedShortNames(t *testing.T) {
+	o := &opt.Options{MinLength: 2, MaxLength: 30}
+	cases := []struct {
+		f    utils.Found
+		want bool
+	}{
+		{utils.Found{Name: "q", Trusted: true}, true},
+		{utils.Found{Name: "e"}, false},
+		{utils.Found{Name: "ab"}, true},
+		{utils.Found{Name: strings.Repeat("x", 31), Trusted: true}, false},
+		{utils.Found{Name: "", Trusted: true}, false},
+	}
+	for _, c := range cases {
+		if got := lengthOK(c.f, o); got != c.want {
+			t.Errorf("lengthOK(%+v) = %v, want %v", c.f, got, c.want)
+		}
+	}
+}

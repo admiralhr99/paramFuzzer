@@ -44,19 +44,41 @@ func (w *quietWriter) Write(r *output.Result) error {
 // resultParams collects parameters from everything katana saw for one page:
 // the response body, the request (URL and body, e.g. a submitted form), the
 // forms katana parsed and, in headless mode, the XHR requests the page made.
-func resultParams(r output.Result) []string {
+// Names from requests and forms are reported as trusted (real parameters).
+func resultParams(r output.Result) ([]string, map[string]bool) {
 	resp := r.Response
-	params := parameters.Find(r.Request.URL, resp.Body, resp.Resp.Header.Get("Content-Type"))
-	params = append(params, parameters.BodyKeys(r.Request.Body)...)
+	params, trusted := parameters.Extract(r.Request.URL, resp.Body, resp.Resp.Header.Get("Content-Type"))
+	var seen []string
+	seen = append(seen, parameters.BodyKeys(r.Request.Body)...)
 	for _, form := range resp.Forms {
-		params = append(params, form.Parameters...)
-		params = append(params, parameters.QueryStringKey(form.Action)...)
+		seen = append(seen, form.Parameters...)
+		seen = append(seen, parameters.QueryStringKey(form.Action)...)
 	}
 	for _, xhr := range resp.XhrRequests {
-		params = append(params, parameters.QueryStringKey(xhr.URL)...)
-		params = append(params, parameters.BodyKeys(xhr.Body)...)
+		seen = append(seen, parameters.QueryStringKey(xhr.URL)...)
+		seen = append(seen, parameters.BodyKeys(xhr.Body)...)
 	}
-	return parameters.CleanParameterList(params)
+	var extra []string
+	for _, n := range seen {
+		for _, c := range parameters.CleanRequestParameter(n) {
+			trusted[c] = true
+			extra = append(extra, c)
+		}
+	}
+	return parameters.MergeNames(params, extra), trusted
+}
+
+// perCrawlerRate splits -rate-limit across the -thread workers: each worker
+// runs its own katana crawler, so passing -rl to each would multiply it.
+func perCrawlerRate(o *opt.Options) int {
+	threads := o.Thread
+	if threads < 1 {
+		threads = 1
+	}
+	if r := o.RateLimit / threads; r > 0 {
+		return r
+	}
+	return 1
 }
 
 // SimpleCrawl crawls link and returns the parameters of every page, each
@@ -99,14 +121,15 @@ func SimpleCrawl(link string, myOptions *opt.Options) []utils.Found {
 		FieldScope:       myOptions.FieldScope,
 		BodyReadSize:     MaxBodySize,
 		DisableRedirects: false,
-		RateLimit:        myOptions.RateLimit,
+		RateLimit:        perCrawlerRate(myOptions),
 		Strategy:         "depth-first",
 		Proxy:            myOptions.ProxyUrl,
 		OnResult: func(result output.Result) {
 			if !result.HasResponse() || result.Request == nil {
 				return
 			}
-			found := utils.FoundAt(resultParams(result), result.Request.URL)
+			names, trusted := resultParams(result)
+			found := utils.FoundAt(names, result.Request.URL, trusted)
 			mu.Lock()
 			allParams = append(allParams, found...)
 			mu.Unlock()

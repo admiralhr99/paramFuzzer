@@ -12,21 +12,52 @@ func TestIsSusParameter(t *testing.T) {
 		typ  string
 	}{
 		{"innerHTML", true, "JS_DOM_MANIP"},
-		{"redirect_url", true, "JS_NAVIGATION"},
-		{"redirectUrl", true, "JS_NAVIGATION"},
-		{"callback-uri", true, "JS_URL"},
-		{"returnurl", true, "JS_URL"},
+		{"redirect_url", true, "REDIRECT"},
+		{"redirectUrl", true, "REDIRECT"},
+		{"redirect_uri", true, "REDIRECT"},
+		{"callback-uri", true, "SSRF"},
+		{"returnurl", true, "SSRF"},
 		{"imgsrc", true, "JS_SCRIPT_INJ"},
-		{"callbackFn", true, "JS_URL"},
+		{"callbackFn", true, "SSRF"},
 		{"onclick", true, "JS_EVENT"},
-		// generic sink words only count as the whole name
-		{"id", true, "JS_ATTRIBUTE"},
+		// server-side classes the README advertises
+		{"cmd", true, "CMDI"},
+		{"exec", true, "CMDI"},
+		{"system", true, "CMDI"},
+		{"query", true, "SQLI"},
+		{"sql", true, "SQLI"},
+		{"statement", true, "SQLI"},
+		{"sort_by", true, "SQLI"},
+		{"file", true, "LFI"},
+		{"uploadFile", true, "LFI"},
+		{"file_path", true, "LFI"},
+		{"include", true, "LFI"},
+		{"page", true, "LFI"},
+		{"url", true, "SSRF"},
+		{"endpoint", true, "SSRF"},
+		{"next", true, "REDIRECT"},
+		{"return_to", true, "REDIRECT"},
+		{"href", true, "JS_NAVIGATION"},
+		{"data", true, "JS_JSON"},
+		{"flex-column", false, ""},
+		{"column", true, "SQLI"},
+		{"debug", true, "DEBUG"},
+		{"template_name", true, "JS_TEMPLATE"},
+		// generic words only count as the whole name
+		{"id", false, ""},
+		{"name", false, ""},
+		{"title", false, ""},
 		{"productId", false, ""},
 		{"aboutContent", false, ""},
 		{"close-button", false, ""},
 		{"username", false, ""},
-		{"file_path", true, "JS_URL"},
-		{"template_name", true, "JS_TEMPLATE"},
+		{"pageSize", false, ""},
+		{"hostname", false, ""},
+		// word-only sinks don't match inside unrelated words
+		{"shipping", false, ""},
+		{"profile", false, ""},
+		{"feedback", false, ""},
+		{"protocol", false, ""},
 		// substring matching used to flag all of these
 		{"width", false, ""},
 		{"hidden", false, ""},
@@ -43,7 +74,7 @@ func TestIsSusParameter(t *testing.T) {
 	}
 	// Deterministic across calls (map iteration order used to change the type)
 	for i := 0; i < 50; i++ {
-		if _, typ := IsSusParameter("myredirecturl"); typ != "JS_URL" {
+		if _, typ := IsSusParameter("myredirecturl"); typ != "SSRF" {
 			t.Fatalf("non-deterministic type %q", typ)
 		}
 	}
@@ -78,6 +109,11 @@ func TestCleanParameter(t *testing.T) {
 	}
 	if got := CleanParameter("sort=price"); !reflect.DeepEqual(got, []string{"sort", "price"}) {
 		t.Errorf("= splitting: %v", got)
+	}
+	for in, want := range map[string]string{"items[]": "items", "user[name]": "user", "obj[b][c]": "obj"} {
+		if got := CleanParameter(in); len(got) != 1 || got[0] != want {
+			t.Errorf("CleanParameter(%q) = %v, want %q", in, got, want)
+		}
 	}
 	if got := CleanParameter("vehicle"); len(got) != 1 {
 		t.Error("leftover target-specific stop word still filtered")

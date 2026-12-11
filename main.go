@@ -19,7 +19,7 @@ import (
 var myOptions = &opt.Options{}
 
 const (
-	VERSION = "2.3.2"
+	VERSION = "2.4.0"
 )
 
 func ReadFlags() *goflags.FlagSet {
@@ -78,8 +78,12 @@ func main() {
 		gologger.Info().Msgf("paramFuzzer %s", VERSION)
 		return
 	}
+	// gologger ranks Warning above Info, so its default maximum (Info) drops
+	// every warning: failed requests, bad headers, the Ctrl+C notice.
 	if myOptions.SilentMode {
 		gologger.DefaultLogger.SetMaxLevel(levels.LevelError)
+	} else {
+		gologger.DefaultLogger.SetMaxLevel(levels.LevelWarning)
 	}
 
 	// Parse -r first: the method/body it carries take part in validation.

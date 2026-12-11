@@ -148,3 +148,64 @@ func TestUnquotedObjectKeysMinified(t *testing.T) {
 		t.Error("ternary else-branch wrongly extracted as a key")
 	}
 }
+
+func TestArrayAndEncodedQueryKeys(t *testing.T) {
+	got := set(Find("https://x.test/?items[]=1&items[]=2&user[name]=a&tags%5B%5D=x", `<a href="/s?f%5Bcolor%5D=red&amp;size[]=m">x</a>`, "text/html"))
+	for _, want := range []string{"items", "user", "tags", "f", "size"} {
+		if !got[want] {
+			t.Errorf("missing %q in %v", want, got)
+		}
+	}
+}
+
+func TestJSByExtensionWithoutContentType(t *testing.T) {
+	js := `var tpl = '<input name="fromMarkup" class="someClass">'; function go(alphaArg) {}`
+	for _, ct := range []string{"", "text/plain", "application/octet-stream", "NOT-FOUND"} {
+		got := set(Find("https://x.test/static/app.min.js?v=3", js, ct))
+		if got["fromMarkup"] || got["someClass"] {
+			t.Errorf("ct %q: HTML rules applied to a .js file: %v", ct, got)
+		}
+		if !got["alphaArg"] {
+			t.Errorf("ct %q: JS extraction missing", ct)
+		}
+	}
+	// An explicit HTML content type still wins.
+	if !set(Find("https://x.test/page.js", js, "text/html"))["fromMarkup"] {
+		t.Error("explicit text/html was overridden by the extension")
+	}
+}
+
+func TestNestedObjectsIgnoreBracesInStrings(t *testing.T) {
+	body := `var cfg = { label: "a } b", tpl: ` + "`${x} }`" + `, // closing } in a comment
+	/* and { here */ afterKey: 1, 'quoted': "\"}" };`
+	keys := set(nestedObjectKeys(body))
+	for _, want := range []string{"label", "tpl", "afterKey", "quoted"} {
+		if !keys[want] {
+			t.Errorf("missing %q: %v", want, keys)
+		}
+	}
+	// Unbalanced object near the top of a huge body: bounded, not quadratic.
+	huge := "var a = {" + strings.Repeat("x", maxObjectScan+10)
+	if got := nestedObjectKeys(huge); len(got) != 0 {
+		t.Errorf("unclosed object produced keys: %v", got)
+	}
+}
+
+func TestExtractTrustedNames(t *testing.T) {
+	body := `<form><input type="text" name="s"><select name="c"></select></form><a href="/x?p=2&amp;view=full">n</a><script>var a=1,b=2,edit=3;</script>`
+	names, trusted := Extract("https://x.test/?q=1", body, "text/html")
+	all := set(names)
+	for _, n := range []string{"q", "s", "c", "p", "view"} {
+		if !all[n] || !trusted[n] {
+			t.Errorf("%q: found=%v trusted=%v", n, all[n], trusted[n])
+		}
+	}
+	for _, n := range []string{"a", "b"} {
+		if trusted[n] {
+			t.Errorf("JS identifier %q marked trusted", n)
+		}
+	}
+	if all["edit"] {
+		t.Error("common word from code (not a request) should still be filtered")
+	}
+}

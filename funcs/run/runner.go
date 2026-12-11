@@ -36,7 +36,8 @@ func Do(inp utils.Input, myOptions *opt.Options) []utils.Found {
 		if myOptions.Delay > 0 {
 			time.Sleep(time.Duration(myOptions.Delay) * time.Second)
 		}
-		return utils.FoundAt(parameters.Find(inp.URL, body, contentType), inp.URL)
+		names, trusted := parameters.Extract(inp.URL, body, contentType)
+		return utils.FoundAt(names, inp.URL, trusted)
 	}
 
 	// Offline file: if its first line is a URL (e.g. a saved request/response
@@ -50,7 +51,18 @@ func Do(inp utils.Input, myOptions *opt.Options) []utils.Found {
 	if m := contentTypeRe.FindStringSubmatch(inp.Body); m != nil {
 		contentType = strings.ToLower(m[1])
 	}
-	return utils.FoundAt(parameters.Find(link, inp.Body, contentType), link)
+	names, trusted := parameters.Extract(link, inp.Body, contentType)
+	return utils.FoundAt(names, link, trusted)
+}
+
+// lengthOK applies -max-length, and -min-length except to names seen as real
+// request parameters: ?q= or <input name="s"> must not be dropped just
+// because the default minimum (2) is there to filter minified identifiers.
+func lengthOK(f utils.Found, o *opt.Options) bool {
+	if len(f.Name) > o.MaxLength || len(f.Name) == 0 {
+		return false
+	}
+	return f.Trusted || len(f.Name) >= o.MinLength
 }
 
 func Start(channel <-chan utils.Input, myOptions *opt.Options, collector *Collector, wg *sync.WaitGroup) {
@@ -58,7 +70,7 @@ func Start(channel <-chan utils.Input, myOptions *opt.Options, collector *Collec
 
 	for inp := range channel {
 		for _, f := range Do(inp, myOptions) {
-			if len(f.Name) > myOptions.MaxLength || len(f.Name) < myOptions.MinLength {
+			if !lengthOK(f, myOptions) {
 				continue
 			}
 			param := utils.Parameter{Name: f.Name}

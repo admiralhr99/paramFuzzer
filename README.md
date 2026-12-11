@@ -110,12 +110,19 @@ ParamFuzzer can extract parameters from:
 - **Templates**: Template variables, placeholder values
 
 ### Suspicious Parameter Detection
-Automatically identifies parameters commonly associated with:
-- 🔴 **XSS**: script, javascript, innerHTML
-- 🔴 **Code Injection**: eval, exec, cmd, system
-- 🔴 **SSRF**: url, uri, endpoint, callback
-- 🔴 **Path Traversal**: file, path, include
-- 🔴 **SQL Injection**: query, sql, statement
+`--sus` labels each parameter with the vulnerability class its name suggests (first match wins, in this order):
+
+| Label | Examples |
+|---|---|
+| `CMDI` (command injection) | cmd, command, exec, shell, ping, system |
+| `SQLI` | sql, query, statement, sort_by, orderby, column |
+| `LFI` (file inclusion / path traversal) | file, filename, path, include, page, download |
+| `REDIRECT` (open redirect) | redirect, redirect_uri, return_to, next, goto |
+| `SSRF` | url, uri, dest, host, proxy, webhook, endpoint, callback |
+| `DEBUG` (hidden switches) | debug, test, admin, dev, verbose |
+| `JS_*` (client-side sinks) | eval, innerHTML, src, onclick, location, template |
+
+Names are matched whole, by word (`redirect_url`, `redirectUrl`, `callback-uri`), with separators removed (`return_to`) and, for concatenated names, as a prefix or suffix (`returnurl`, `callbackfn`). Ordinary words such as `page`, `host`, `name` or `column` only count as the whole name, so `pageSize`, `hostname` or `flex-column` aren't flagged.
 
 ## 📋 Command Line Options
 
@@ -130,12 +137,14 @@ CONFIGURATIONS:
    -c, -crawl              Enable crawling mode
    -d, -depth int          Maximum crawl depth (default: 2)
    -ct, -crawl-duration    Maximum crawl duration (e.g., 60s, 5m)
-   -hl, -headless          Use headless browser (with -c: headless crawling via installed Chrome)
+   -hl, -headless          Use headless browser (with -c: headless crawling via installed Chrome).
+                           -H/-r headers go on the page request in full; same-site requests only get
+                           credential-style headers (Cookie, Authorization, X-...); third-party hosts get none
    -H, -header strings     Custom headers ("Name: Value")
    -X, -method string      HTTP method (default: GET)
    -b, -body string        POST data
    -x, -proxy string       Proxy URL (HTTP/SOCKS5)
-   -rl, -rate-limit int    Crawl: maximum requests per second (default: 150)
+   -rl, -rate-limit int    Crawl: maximum requests per second, in total across -t threads (default: 150)
    -fs, -field-scope       Crawl: scope field rdn, fqdn or dn (default: rdn)
    -cs, -crawl-scope       Crawl: in-scope URL regex (repeatable)
    -cos, -crawl-out-scope  Crawl: out-of-scope URL regex (repeatable)
@@ -143,6 +152,9 @@ CONFIGURATIONS:
 OUTPUT:
    -o, -output string      Save to file (default: console output)
    -format string          Output format: txt, csv, json (default: txt)
+   -nl, -min-length int    Minimum length of names guessed from code (default: 2); names seen in a real
+                           query string, form field or request body (q, p, view...) are always kept
+   -xl, -max-length int    Maximum name length (default: 30)
    --silent               Clean output without banner
    --sus                  Detect suspicious parameters
    --include-origin       Include parameter origin in output

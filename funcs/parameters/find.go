@@ -5,6 +5,7 @@ import (
 	"html"
 	"mime"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 )
@@ -168,6 +169,8 @@ var htmlExtractors = []extractor{
 
 var (
 	reClassAttr = regexp.MustCompile(`class\s*=\s*["']([^"']*?)["']`)
+	// name attribute of a form control: a real request parameter.
+	reFormField = regexp.MustCompile(`(?i)<(?:input|select|textarea|button)\b[^>]*?\sname\s*=\s*["']([^"']+)["']`)
 	// href/action query strings; every key is extracted, not only the last one.
 	reLinkQuery = regexp.MustCompile(`(?:href|action)\s*=\s*["'][^"'?]*\?([^"'#]*)`)
 	// Query strings inside quoted paths in scripts: "/api?x=1&y=2"
@@ -205,8 +208,32 @@ func unwrapBrowserViewer(body, contentType string) (string, string) {
 // Find extracts candidate parameter names from a URL and its response body.
 // contentType is the response Content-Type (any case, parameters allowed).
 func Find(link string, body string, contentType string) []string {
+	names, _ := Extract(link, body, contentType)
+	return names
+}
+
+// Extract is Find that also reports which names were seen as real request
+// parameters: keys of the URL's query, of query strings in links, form
+// actions and quoted paths, and form field names. Those are kept even when
+// shorter than -min-length (q, s, p), which otherwise filters the
+// single-letter identifiers minified JavaScript is full of.
+func Extract(link string, body string, contentType string) ([]string, map[string]bool) {
 	body, contentType = unwrapBrowserViewer(body, contentType)
-	all := QueryStringKey(link)
+	contentType = effectiveContentType(link, contentType)
+	trusted := map[string]bool{}
+	var trustedNames []string
+	markTrusted := func(names []string) []string {
+		for _, n := range names {
+			for _, c := range CleanRequestParameter(n) {
+				if !trusted[c] {
+					trusted[c] = true
+					trustedNames = append(trustedNames, c)
+				}
+			}
+		}
+		return names
+	}
+	all := markTrusted(QueryStringKey(link))
 
 	for _, e := range commonExtractors {
 		all = e.run(body, all)
@@ -216,7 +243,7 @@ func Find(link string, body string, contentType string) []string {
 		all = append(all, strings.TrimSuffix(m[1:], "="))
 	}
 	for _, m := range reQuotedPathQuery.FindAllStringSubmatch(body, -1) {
-		all = append(all, queryKeys(m[1])...)
+		all = append(all, markTrusted(queryKeys(m[1]))...)
 	}
 
 	// Markup rules are for HTML; JS and JSON responses (including the page a
@@ -233,7 +260,10 @@ func Find(link string, body string, contentType string) []string {
 			}
 		}
 		for _, m := range reLinkQuery.FindAllStringSubmatch(body, -1) {
-			all = append(all, queryKeys(m[1])...)
+			all = append(all, markTrusted(queryKeys(m[1]))...)
+		}
+		for _, m := range reFormField.FindAllStringSubmatch(body, -1) {
+			all = append(all, markTrusted([]string{m[1]})...)
 		}
 	}
 
@@ -248,43 +278,120 @@ func Find(link string, body string, contentType string) []string {
 
 	all = append(all, nestedObjectKeys(body)...)
 
-	return CleanParameterList(all)
+	return MergeNames(CleanParameterList(all), trustedNames), trusted
 }
 
+// effectiveContentType fills in the content type from the URL's extension when
+// the server sent none or a generic one (text/plain, octet-stream), so a .js
+// or .json file isn't run through the HTML rules.
+func effectiveContentType(link, contentType string) string {
+	mt, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		mt = strings.ToLower(strings.TrimSpace(contentType))
+	}
+	switch mt {
+	case "", "not-found", "text/plain", "application/octet-stream", "binary/octet-stream":
+	default:
+		return contentType
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		return contentType
+	}
+	switch strings.ToLower(path.Ext(u.Path)) {
+	case ".js", ".mjs", ".cjs":
+		return "application/javascript"
+	case ".json":
+		return "application/json"
+	}
+	return contentType
+}
+
+// maxObjectScan bounds how far one object literal is followed, so an
+// unbalanced brace near the top of a large bundle can't make every later
+// match rescan the rest of the file.
+const maxObjectScan = 512 << 10
+
 // nestedObjectKeys extracts keys of every object literal found by
-// reNestedObject, following braces to the end of each object.
+// reNestedObject, following braces to the end of each object. Braces inside
+// string literals, template literals and comments don't count.
 func nestedObjectKeys(body string) []string {
 	var keys []string
 	for _, loc := range reNestedObject.FindAllStringIndex(body, -1) {
 		start := loc[1]
-		depth := 0
-		for i := start; i < len(body); i++ {
-			switch body[i] {
-			case '{':
-				depth++
-			case '}':
-				depth--
+		if end := objectEnd(body, start); end >= 0 {
+			obj := body[start:end]
+			for _, m := range reNestedKey.FindAllStringSubmatch(obj, -1) {
+				keys = append(keys, m[1])
 			}
-			if depth < 0 {
-				obj := body[start:i]
-				for _, m := range reNestedKey.FindAllStringSubmatch(obj, -1) {
-					keys = append(keys, m[1])
-				}
-				for _, m := range reNestedUnquoted.FindAllStringSubmatch(obj, -1) {
-					keys = append(keys, m[1])
-				}
-				break
+			for _, m := range reNestedUnquoted.FindAllStringSubmatch(obj, -1) {
+				keys = append(keys, m[1])
 			}
 		}
 	}
 	return keys
 }
 
-// queryKeys returns the keys of a raw query string, accepting both & and &amp;.
+// objectEnd returns the index of the '}' closing the object whose '{' ends
+// just before start, or -1 if it isn't closed within maxObjectScan bytes.
+func objectEnd(body string, start int) int {
+	limit := len(body)
+	if start+maxObjectScan < limit {
+		limit = start + maxObjectScan
+	}
+	depth := 0
+	var quote byte // ', " or ` while inside a string
+	for i := start; i < limit; i++ {
+		c := body[i]
+		if quote != 0 {
+			switch c {
+			case '\\':
+				i++ // skip the escaped character
+			case quote:
+				quote = 0
+			case '\n':
+				if quote != '`' { // unterminated ' or " string: give up on it
+					quote = 0
+				}
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'', '`':
+			quote = c
+		case '/':
+			if i+1 < limit && body[i+1] == '/' { // line comment
+				for i < limit && body[i] != '\n' {
+					i++
+				}
+			} else if i+1 < limit && body[i+1] == '*' { // block comment
+				if j := strings.Index(body[i+2:limit], "*/"); j >= 0 {
+					i += j + 3
+				} else {
+					return -1
+				}
+			}
+		case '{':
+			depth++
+		case '}':
+			if depth == 0 {
+				return i
+			}
+			depth--
+		}
+	}
+	return -1
+}
+
+// queryKeys returns the keys of a raw query string, accepting both & and
+// &amp; and decoding percent-escapes (items%5B%5D -> items[]).
 func queryKeys(q string) []string {
 	var keys []string
 	for _, pair := range strings.Split(strings.ReplaceAll(q, "&amp;", "&"), "&") {
 		key, _, _ := strings.Cut(pair, "=")
+		if dec, err := url.QueryUnescape(key); err == nil {
+			key = dec
+		}
 		if key = strings.TrimSpace(key); key != "" {
 			keys = append(keys, key)
 		}

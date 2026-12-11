@@ -8,8 +8,40 @@ import (
 
 // CleanParameter cleans and filters a parameter according to strict ASCII rules
 func CleanParameter(param string) []string {
+	return cleanParameter(param, false)
+}
+
+// CleanRequestParameter cleans a name seen in a real request (query string,
+// form field, request body). The syntax rules are the same, but common words
+// (p, view, edit, state...) are kept: the application really uses them.
+func CleanRequestParameter(param string) []string {
+	return cleanParameter(param, true)
+}
+
+// MergeNames appends the names in extra that aren't already in list,
+// comparing case-insensitively like CleanParameterList.
+func MergeNames(list, extra []string) []string {
+	seen := make(map[string]bool, len(list)+len(extra))
+	for _, n := range list {
+		seen[strings.ToLower(n)] = true
+	}
+	for _, n := range extra {
+		if l := strings.ToLower(n); !seen[l] {
+			seen[l] = true
+			list = append(list, n)
+		}
+	}
+	return list
+}
+
+func cleanParameter(param string, keepCommon bool) []string {
 	var results []string
 	param = strings.TrimSpace(param)
+	// PHP/Rails array and hash keys: items[] and user[name] are sent as the
+	// parameters items and user.
+	if i := strings.IndexByte(param, '['); i > 0 {
+		param = param[:i]
+	}
 
 	if param == "" {
 		return results
@@ -20,11 +52,11 @@ func CleanParameter(param string) []string {
 		parts := strings.Split(param, "=")
 		if len(parts) == 2 {
 			// Process the part before =
-			if cleanedBefore := processSingleParam(parts[0]); cleanedBefore != "" {
+			if cleanedBefore := processSingleParam(parts[0], keepCommon); cleanedBefore != "" {
 				results = append(results, cleanedBefore)
 			}
 			// Process the part after =
-			if cleanedAfter := processSingleParam(parts[1]); cleanedAfter != "" {
+			if cleanedAfter := processSingleParam(parts[1], keepCommon); cleanedAfter != "" {
 				results = append(results, cleanedAfter)
 			}
 		}
@@ -32,7 +64,7 @@ func CleanParameter(param string) []string {
 	}
 
 	// Process as single parameter
-	if cleaned := processSingleParam(param); cleaned != "" {
+	if cleaned := processSingleParam(param, keepCommon); cleaned != "" {
 		results = append(results, cleaned)
 	}
 
@@ -40,7 +72,7 @@ func CleanParameter(param string) []string {
 }
 
 // processSingleParam processes a single parameter according to the rules
-func processSingleParam(param string) string {
+func processSingleParam(param string, keepCommon bool) string {
 	param = strings.TrimSpace(param)
 	if param == "" {
 		return ""
@@ -81,7 +113,7 @@ func processSingleParam(param string) string {
 	}
 
 	// Remove common non-parameter words
-	if isCommonNonParameter(param) {
+	if !keepCommon && isCommonNonParameter(param) {
 		return ""
 	}
 
@@ -186,6 +218,7 @@ var commonWords = map[string]bool{
 	"try": true, "catch": true, "finally": true, "throw": true,
 	"class": true, "extends": true, "import": true, "export": true,
 	"async": true, "await": true, "new": true, "this": true,
+	"queryselector": true, "queryselectorall": true, "getelementbyid": true,
 
 	// Framework terms
 	"react": true, "vue": true, "angular": true, "jquery": true,
@@ -224,54 +257,40 @@ func CleanParameterList(params []string) []string {
 	return cleaned
 }
 
-// JavaScript dangerous sinks for suspicious parameter detection
-var JS_CODE_EXECUTION = []string{"eval", "function", "settimeout", "setinterval", "execscript", "compile", "execute", "run", "execcommand", "createfunction"}
-var JS_DOM_MANIPULATION = []string{"innerhtml", "outerhtml", "insertadjacenthtml", "document", "write", "writeln", "createelement", "appendchild", "insertbefore", "replacechild"}
-var JS_SCRIPT_INJECTION = []string{"script", "javascript", "src", "href", "action", "formaction", "background", "lowsrc", "data", "value", "content"}
-var JS_DYNAMIC_IMPORT = []string{"import", "require", "load", "include", "module", "plugin", "component", "loadmodule", "importscripts"}
-var JS_TEMPLATE_ENGINE = []string{"template", "render", "compile", "mustache", "handlebars", "ejs", "pug", "vue", "angular", "react", "jsx"}
-var JS_EVENT_HANDLERS = []string{"onclick", "onload", "onerror", "onmouseover", "onfocus", "onblur", "onchange", "onsubmit", "onmouseout", "onkeydown", "onkeyup"}
-var JS_NAVIGATION = []string{"location", "redirect", "href", "assign", "replace", "reload", "open", "close", "navigate", "pushstate", "replacestate"}
-var JS_ATTRIBUTE_SINKS = []string{"style", "class", "id", "name", "title", "alt", "placeholder", "pattern", "formnovalidate"}
-var JS_URL_SINKS = []string{"url", "uri", "link", "path", "route", "endpoint", "api", "callback", "jsonp", "websocket"}
-var JS_JSON_SINKS = []string{"json", "parse", "stringify", "data", "response", "payload", "config", "options", "params"}
+// Suspicious-parameter categories, in priority order: a name that fits more
+// than one category gets the first. Server-side classes come before the
+// JavaScript sink classes so that e.g. "url" is SSRF and "file" is LFI.
+var sinkCategories = []struct {
+	typ   string
+	sinks []string
+}{
+	{"CMDI", []string{"cmd", "command", "exec", "execute", "shell", "ping", "system", "daemon", "cli", "proc", "process", "run"}},
+	{"SQLI", []string{"sql", "query", "statement", "sort", "sortby", "orderby", "order", "where", "column", "columns", "table", "select", "having", "groupby"}},
+	{"LFI", []string{"file", "filename", "filepath", "path", "folder", "dir", "directory", "include", "page", "doc", "document", "download", "pdf"}},
+	{"REDIRECT", []string{"redirect", "redir", "next", "goto", "continue", "forward", "return", "returnto", "rurl", "out"}},
+	{"SSRF", []string{"url", "uri", "dest", "destination", "domain", "host", "proxy", "feed", "webhook", "endpoint", "target", "site", "server", "callback"}},
+	{"DEBUG", []string{"debug", "verbose", "trace", "test", "dev", "admin", "mode", "beta", "internal"}},
+	{"JS_CODE_EXEC", []string{"eval", "function", "settimeout", "setinterval", "execscript", "execcommand", "createfunction"}},
+	{"JS_DOM_MANIP", []string{"innerhtml", "outerhtml", "insertadjacenthtml", "write", "writeln", "createelement", "appendchild", "insertbefore", "replacechild"}},
+	{"JS_SCRIPT_INJ", []string{"script", "javascript", "src", "action", "formaction", "background", "lowsrc", "value", "content"}},
+	{"JS_DYN_IMPORT", []string{"import", "require", "load", "module", "plugin", "component", "loadmodule", "importscripts"}},
+	{"JS_TEMPLATE", []string{"template", "render", "compile", "mustache", "handlebars", "ejs", "pug", "vue", "angular", "react", "jsx"}},
+	{"JS_EVENT", []string{"onclick", "onload", "onerror", "onmouseover", "onfocus", "onblur", "onchange", "onsubmit", "onmouseout", "onkeydown", "onkeyup"}},
+	{"JS_NAVIGATION", []string{"location", "href", "assign", "replace", "reload", "open", "close", "navigate", "pushstate", "replacestate"}},
+	{"JS_URL", []string{"link", "route", "api", "jsonp", "websocket"}},
+	{"JS_JSON", []string{"json", "parse", "stringify", "data", "response", "payload", "config", "options", "params"}},
+}
 
-// Maps to store JavaScript dangerous sinks
-var jsDangerousSinkMap map[string]string
+// jsDangerousSinkMap maps each sink name to its category (first one wins).
+var jsDangerousSinkMap = map[string]string{}
 
 func init() {
-	// Initialize the map for JavaScript dangerous sinks
-	jsDangerousSinkMap = make(map[string]string)
-
-	for _, param := range JS_CODE_EXECUTION {
-		jsDangerousSinkMap[param] = "JS_CODE_EXEC"
-	}
-	for _, param := range JS_DOM_MANIPULATION {
-		jsDangerousSinkMap[param] = "JS_DOM_MANIP"
-	}
-	for _, param := range JS_SCRIPT_INJECTION {
-		jsDangerousSinkMap[param] = "JS_SCRIPT_INJ"
-	}
-	for _, param := range JS_DYNAMIC_IMPORT {
-		jsDangerousSinkMap[param] = "JS_DYN_IMPORT"
-	}
-	for _, param := range JS_TEMPLATE_ENGINE {
-		jsDangerousSinkMap[param] = "JS_TEMPLATE"
-	}
-	for _, param := range JS_EVENT_HANDLERS {
-		jsDangerousSinkMap[param] = "JS_EVENT"
-	}
-	for _, param := range JS_NAVIGATION {
-		jsDangerousSinkMap[param] = "JS_NAVIGATION"
-	}
-	for _, param := range JS_ATTRIBUTE_SINKS {
-		jsDangerousSinkMap[param] = "JS_ATTRIBUTE"
-	}
-	for _, param := range JS_URL_SINKS {
-		jsDangerousSinkMap[param] = "JS_URL"
-	}
-	for _, param := range JS_JSON_SINKS {
-		jsDangerousSinkMap[param] = "JS_JSON"
+	for _, c := range sinkCategories {
+		for _, sink := range c.sinks {
+			if _, dup := jsDangerousSinkMap[sink]; !dup {
+				jsDangerousSinkMap[sink] = c.typ
+			}
+		}
 	}
 }
 
@@ -279,25 +298,38 @@ func init() {
 // (productId, aboutContent, close-button...). They only count when they are
 // the whole name, never as one word of it.
 var genericSinks = map[string]bool{
-	"id": true, "name": true, "title": true, "class": true, "style": true, "alt": true,
-	"content": true, "value": true, "data": true, "close": true, "open": true, "run": true,
-	"load": true, "link": true, "assign": true, "replace": true, "reload": true,
-	"write": true, "writeln": true, "document": true, "parse": true, "response": true,
-	"payload": true, "config": true, "options": true, "params": true, "compile": true,
-	"execute": true, "function": true, "module": true, "plugin": true, "component": true,
-	"require": true, "import": true, "render": true, "react": true, "vue": true,
-	"angular": true, "jsx": true, "placeholder": true, "pattern": true, "action": true,
-	"api": true, "route": true, "stringify": true, "json": true, "navigate": true,
-	"background": true, "pug": true, "ejs": true,
+	"name": true, "title": true, "content": true, "value": true, "data": true,
+	"close": true, "open": true, "run": true, "load": true, "link": true,
+	"assign": true, "replace": true, "reload": true, "write": true, "writeln": true,
+	"document": true, "parse": true, "response": true, "payload": true, "config": true,
+	"options": true, "params": true, "compile": true, "function": true, "module": true,
+	"plugin": true, "component": true, "require": true, "import": true, "render": true,
+	"react": true, "vue": true, "angular": true, "jsx": true, "action": true, "api": true,
+	"route": true, "stringify": true, "json": true, "navigate": true, "background": true,
+	"pug": true, "ejs": true,
+	// server-side classes: ordinary words that only mean something alone
+	"system": true, "process": true, "proc": true, "order": true, "where": true,
+	"table": true, "select": true, "page": true, "next": true, "return": true,
+	"continue": true, "out": true, "target": true, "host": true, "site": true,
+	"server": true, "test": true, "dev": true, "admin": true, "mode": true,
+	"beta": true, "internal": true, "forward": true, "column": true, "columns": true,
 }
 
-// sinksByLength holds the specific sink names, longest first, for
-// deterministic prefix/suffix matching.
+// wordOnlySinks match the whole name or one of its words, but never as a
+// prefix or suffix of a concatenated name, where they would hit unrelated
+// words: "ping" in shipping, "file" in profile, "feed" in feedback.
+var wordOnlySinks = map[string]bool{
+	"ping": true, "file": true, "feed": true, "doc": true, "sort": true, "query": true,
+	"cli": true, "dir": true, "trace": true, "shell": true,
+}
+
+// sinksByLength holds the sink names usable as a prefix or suffix, longest
+// first, for deterministic matching.
 var sinksByLength []string
 
 func init() {
 	for sink := range jsDangerousSinkMap {
-		if !genericSinks[sink] {
+		if !genericSinks[sink] && !wordOnlySinks[sink] {
 			sinksByLength = append(sinksByLength, sink)
 		}
 	}
@@ -309,22 +341,43 @@ func init() {
 	})
 }
 
-// IsSusParameter determines if a parameter name refers to a JavaScript
-// dangerous sink. It matches the whole name, its words (redirect_url,
-// redirectUrl, callback-uri) and, for concatenated names, sinks at the start
-// (4+ chars, e.g. callbackfn) or end (3+ chars, e.g. returnurl). Generic
-// sink words (id, name, content...) only match the whole name. Plain
-// substring matching is avoided: it flagged names like "width" (id) or
-// "on" (inside "onclick").
+// IsSusParameter reports whether a parameter name suggests a vulnerability
+// class (command/SQL injection, file inclusion, SSRF, open redirect, debug
+// switches) or a JavaScript sink, and which. It matches the whole name, its
+// words (redirect_url, redirectUrl, callback-uri) and, for concatenated
+// names, sinks at the start (4+ chars, e.g. callbackfn) or end (3+ chars,
+// e.g. returnurl). Generic words (name, page, host...) only match the whole
+// name; word-only sinks (file, ping...) never match as a prefix/suffix.
 func IsSusParameter(param string) (bool, string) {
 	lower := strings.ToLower(param)
 	if vulnType, ok := jsDangerousSinkMap[lower]; ok {
 		return true, vulnType
 	}
-	for _, word := range splitWords(param) {
-		if vulnType, ok := jsDangerousSinkMap[word]; ok && !genericSinks[word] {
+	// return_to, redirect-uri, file.name: the name with its separators
+	// removed can be a sink itself even when no single word is.
+	if joined := strings.Map(func(r rune) rune {
+		if r == '_' || r == '-' || r == '.' {
+			return -1
+		}
+		return r
+	}, lower); joined != lower {
+		if vulnType, ok := jsDangerousSinkMap[joined]; ok {
 			return true, vulnType
 		}
+	}
+	words := splitWords(param)
+	// Several words can match (redirect_url: REDIRECT and SSRF); the category
+	// priority decides, not the word order.
+	best, bestRank := "", len(sinkCategories)
+	for _, word := range words {
+		if vulnType, ok := jsDangerousSinkMap[word]; ok && !genericSinks[word] {
+			if r := categoryRank(vulnType); r < bestRank {
+				best, bestRank = vulnType, r
+			}
+		}
+	}
+	if best != "" {
+		return true, best
 	}
 	for _, sink := range sinksByLength {
 		if len(sink) >= len(lower) {
@@ -335,6 +388,15 @@ func IsSusParameter(param string) (bool, string) {
 		}
 	}
 	return false, ""
+}
+
+func categoryRank(typ string) int {
+	for i, c := range sinkCategories {
+		if c.typ == typ {
+			return i
+		}
+	}
+	return len(sinkCategories)
 }
 
 // splitWords splits snake_case, kebab-case and camelCase names into lowercase

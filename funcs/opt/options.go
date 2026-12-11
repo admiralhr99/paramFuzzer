@@ -31,8 +31,8 @@ type Options struct {
 	OutputSortOrder    string // alpha, length, sus or none
 	ExportFormat       string // txt, csv or json
 	IncludeOrigin      bool   // include parameter origin in output
-	JSONOutput         bool
-	Version            bool   // print JSON lines to stdout
+	JSONOutput         bool   // print JSON lines to stdout
+	Version            bool   // print the version and exit
 	RateLimit          int    // crawl: max requests per second
 	FieldScope         string // crawl: rdn, fqdn or dn
 	CrawlScope         goflags.StringSlice
